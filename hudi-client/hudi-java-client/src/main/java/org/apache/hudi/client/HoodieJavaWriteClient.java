@@ -20,6 +20,7 @@ package org.apache.hudi.client;
 
 import org.apache.hudi.callback.common.WriteStatusValidator;
 import org.apache.hudi.client.embedded.EmbeddedTimelineService;
+import org.apache.hudi.common.data.HoodieData;
 import org.apache.hudi.common.data.HoodieListData;
 import org.apache.hudi.common.engine.HoodieEngineContext;
 import org.apache.hudi.common.model.HoodieCommitMetadata;
@@ -116,6 +117,11 @@ public class HoodieJavaWriteClient<T> extends
   @Override
   protected HoodieTable createTable(HoodieWriteConfig config, HoodieTableMetaClient metaClient) {
     return createTableAndValidate(config, metaClient, HoodieJavaTable::create);
+  }
+
+  @Override
+  protected List<HoodieRecord<T>> createWriteInput(HoodieData<HoodieRecord<T>> records) {
+    return records.collectAsList();
   }
 
   @Override

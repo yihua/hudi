@@ -28,6 +28,7 @@ import org.apache.hudi.common.fs.FSUtils;
 import org.apache.hudi.common.model.BaseFileRowLineage;
 import org.apache.hudi.common.model.HoodieBaseFile;
 import org.apache.hudi.common.model.HoodieCommitMetadata;
+import org.apache.hudi.common.model.HoodieRecord;
 import org.apache.hudi.common.schema.HoodieSchema;
 import org.apache.hudi.common.schema.HoodieSchemaField;
 import org.apache.hudi.common.schema.HoodieSchemaType;
@@ -41,12 +42,14 @@ import org.apache.hudi.exception.HoodieException;
 import org.apache.hudi.exception.HoodieWriteConflictException;
 import org.apache.hudi.metadata.NativeTableMetadataFactory;
 import org.apache.hudi.metadata.TableMetadataFactory;
+import org.apache.hudi.storage.StorageConfiguration;
 import org.apache.hudi.storage.StoragePath;
 
 import lombok.NoArgsConstructor;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
@@ -89,6 +92,9 @@ public class TestTableFormat implements HoodieTableFormat {
   private static final Map<String, TableRowLineage> ROW_LINEAGE = new ConcurrentHashMap<>();
   private static final Map<String, Map<String, String>> BASE_STATES = new ConcurrentHashMap<>();
   private static final Set<String> CONFLICTING_NEXT_COMMIT = ConcurrentHashMap.newKeySet();
+  private static final Map<String, List<HoodieRecord>> EXTERNAL_CHANGES = new ConcurrentHashMap<>();
+  private static final Map<String, List<String>> ADOPTION_INSTANTS = new ConcurrentHashMap<>();
+  public static final String ADOPTED_RECORD_COUNT = "test-format.adopted.record.count";
 
   private boolean rowLineageEnabled;
   private boolean instantTimeColumnEnabled;
@@ -139,7 +145,24 @@ public class TestTableFormat implements HoodieTableFormat {
     CONFLICTING_NEXT_COMMIT.add(basePath);
   }
 
+  /**
+   * Makes the next write to the table adopt the given records, as changes another writer made through the table
+   * format, see {@link #getExternalChanges}; each record is a split of its own. Null makes the adoption fail.
+   */
+  public static void setExternalChanges(String basePath, List<HoodieRecord> records) {
+    EXTERNAL_CHANGES.put(basePath, records == null ? Collections.emptyList() : records);
+  }
+
+  /**
+   * Returns the instants of the commits that adopted external changes into the table, oldest first.
+   */
+  public static List<String> getAdoptionInstants(String basePath) {
+    return ADOPTION_INSTANTS.getOrDefault(basePath, Collections.emptyList());
+  }
+
   public static void tearDown() {
+    EXTERNAL_CHANGES.clear();
+    ADOPTION_INSTANTS.clear();
     BASE_STATES.clear();
     CONFLICTING_NEXT_COMMIT.clear();
     RECORDED_INSTANTS.clear();
@@ -183,6 +206,10 @@ public class TestTableFormat implements HoodieTableFormat {
     if (CONFLICTING_NEXT_COMMIT.remove(metaClient.getBasePath().toString())) {
       throw new HoodieWriteConflictException("Instant " + completedInstant.requestedTime()
           + " conflicts with a commit of another writer of the test format");
+    }
+    if (commitMetadata.getMetadata(ADOPTED_RECORD_COUNT) != null) {
+      ADOPTION_INSTANTS.computeIfAbsent(metaClient.getBasePath().toString(), basePath -> new CopyOnWriteArrayList<>())
+          .add(completedInstant.requestedTime());
     }
     RECORDED_INSTANTS.putIfAbsent(metaClient.getBasePath().toString(), new CopyOnWriteArrayList<>());
     RECORDED_INSTANTS.get(metaClient.getBasePath().toString()).add(completedInstant);
@@ -231,8 +258,57 @@ public class TestTableFormat implements HoodieTableFormat {
   @Override
   public Option<ExternalChanges> getExternalChanges(HoodieEngineContext engineContext, HoodieTableMetaClient metaClient,
                                                     TypedProperties writeProps) {
-    Map<String, String> baseState = BASE_STATES.get(metaClient.getBasePath().toString());
-    return baseState == null ? Option.empty() : Option.of(() -> baseState);
+    String basePath = metaClient.getBasePath().toString();
+    Map<String, String> baseState = BASE_STATES.getOrDefault(basePath, Collections.emptyMap());
+    List<HoodieRecord> records = EXTERNAL_CHANGES.remove(basePath);
+    if (records == null) {
+      return BASE_STATES.containsKey(basePath) ? Option.of(new TestExternalChanges(baseState, Collections.emptyList()))
+          : Option.empty();
+    }
+    if (records.isEmpty()) {
+      throw new HoodieException("The external changes of table " + basePath + " cannot be adopted");
+    }
+    return Option.of(new TestExternalChanges(baseState, records));
+  }
+
+  private static class TestExternalChanges implements ExternalChanges {
+    private final Map<String, String> baseState;
+    private final List<HoodieRecord> records;
+
+    TestExternalChanges(Map<String, String> baseState, List<HoodieRecord> records) {
+      this.baseState = baseState;
+      this.records = records;
+    }
+
+    @Override
+    public Map<String, String> getBaseState() {
+      return baseState;
+    }
+
+    @Override
+    public List<ExternalChangeSplit> getSplits() {
+      List<ExternalChangeSplit> splits = new ArrayList<>();
+      records.forEach(record -> splits.add(new RecordSplit(record)));
+      return splits;
+    }
+
+    @Override
+    public Iterator<HoodieRecord> read(ExternalChangeSplit split, StorageConfiguration<?> storageConf) {
+      return Collections.singletonList(((RecordSplit) split).record).iterator();
+    }
+
+    @Override
+    public Map<String, String> getExtraMetadata() {
+      return Collections.singletonMap(ADOPTED_RECORD_COUNT, String.valueOf(records.size()));
+    }
+  }
+
+  private static class RecordSplit implements ExternalChangeSplit {
+    private final HoodieRecord record;
+
+    RecordSplit(HoodieRecord record) {
+      this.record = record;
+    }
   }
 
   @Override

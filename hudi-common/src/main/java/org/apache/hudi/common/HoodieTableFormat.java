@@ -22,15 +22,18 @@ import org.apache.hudi.avro.model.HoodieCleanMetadata;
 import org.apache.hudi.common.config.TypedProperties;
 import org.apache.hudi.common.engine.HoodieEngineContext;
 import org.apache.hudi.common.model.HoodieCommitMetadata;
+import org.apache.hudi.common.model.HoodieRecord;
 import org.apache.hudi.common.table.HoodieTableMetaClient;
 import org.apache.hudi.common.table.timeline.HoodieInstant;
 import org.apache.hudi.common.table.timeline.TimelineFactory;
 import org.apache.hudi.common.table.view.FileSystemViewManager;
 import org.apache.hudi.common.util.Option;
 import org.apache.hudi.metadata.TableMetadataFactory;
+import org.apache.hudi.storage.StorageConfiguration;
 
 import java.io.Serializable;
 import java.util.Collections;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
@@ -194,7 +197,10 @@ public interface HoodieTableFormat extends Serializable {
   }
 
   /**
-   * Changes that writers of a table format made to the table outside Hudi, see {@link #getExternalChanges}.
+   * Changes that writers of a table format made to the table outside Hudi, see {@link #getExternalChanges}. When it has
+   * splits, the write client adopts the changes before the write: it reads every split on the engine's executors and
+   * upserts the records as one commit of its own, with {@link #getExtraMetadata()} and the base state in its extra
+   * metadata, and the write starts on top of that commit.
    */
   interface ExternalChanges extends Serializable {
 
@@ -203,6 +209,36 @@ public interface HoodieTableFormat extends Serializable {
      * metadata.
      */
     Map<String, String> getBaseState();
+
+    /**
+     * Returns the units the changes are read in, none when there is nothing to adopt.
+     */
+    default List<ExternalChangeSplit> getSplits() {
+      return Collections.emptyList();
+    }
+
+    /**
+     * Reads one split, on an executor: the records the changes upsert, and a record without data, such as a
+     * {@code HoodieEmptyRecord}, for each key they delete. Of the records of all splits with one key, a record with data
+     * wins over a delete, as when another writer updates a row by deleting it and adding its new version.
+     */
+    default Iterator<HoodieRecord> read(ExternalChangeSplit split, StorageConfiguration<?> storageConf) {
+      throw new UnsupportedOperationException("Table format has no external changes to read");
+    }
+
+    /**
+     * Returns the extra metadata of the commit that adopts the changes, which the table format's {@link #commit} reads
+     * back.
+     */
+    default Map<String, String> getExtraMetadata() {
+      return Collections.emptyMap();
+    }
+  }
+
+  /**
+   * A unit of the external changes of a table, see {@link ExternalChanges#getSplits()}.
+   */
+  interface ExternalChangeSplit extends Serializable {
   }
 
   /**
