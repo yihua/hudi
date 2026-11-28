@@ -22,6 +22,7 @@ import org.apache.hudi.avro.model.HoodieCleanMetadata;
 import org.apache.hudi.common.BaseFileColumnResolver;
 import org.apache.hudi.common.FormatMetaColumn;
 import org.apache.hudi.common.HoodieTableFormat;
+import org.apache.hudi.common.config.TypedProperties;
 import org.apache.hudi.common.engine.HoodieEngineContext;
 import org.apache.hudi.common.fs.FSUtils;
 import org.apache.hudi.common.model.BaseFileRowLineage;
@@ -37,6 +38,7 @@ import org.apache.hudi.common.table.timeline.TimelineFactory;
 import org.apache.hudi.common.table.view.FileSystemViewManager;
 import org.apache.hudi.common.util.Option;
 import org.apache.hudi.exception.HoodieException;
+import org.apache.hudi.exception.HoodieWriteConflictException;
 import org.apache.hudi.metadata.NativeTableMetadataFactory;
 import org.apache.hudi.metadata.TableMetadataFactory;
 import org.apache.hudi.storage.StoragePath;
@@ -48,6 +50,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Supplier;
@@ -84,6 +87,8 @@ public class TestTableFormat implements HoodieTableFormat {
   private static final Map<String, List<HoodieInstant>> RECORDED_INSTANTS = new ConcurrentHashMap<>();
   private static final Map<String, Properties> INIT_PROPERTIES = new ConcurrentHashMap<>();
   private static final Map<String, TableRowLineage> ROW_LINEAGE = new ConcurrentHashMap<>();
+  private static final Map<String, Map<String, String>> BASE_STATES = new ConcurrentHashMap<>();
+  private static final Set<String> CONFLICTING_NEXT_COMMIT = ConcurrentHashMap.newKeySet();
 
   private boolean rowLineageEnabled;
   private boolean instantTimeColumnEnabled;
@@ -118,7 +123,25 @@ public class TestTableFormat implements HoodieTableFormat {
     }
   }
 
+  /**
+   * Makes the table format report the given state of its metadata as the state the external changes of each write to
+   * the table are computed against, see {@link #getExternalChanges}.
+   */
+  public static void setBaseState(String basePath, Map<String, String> baseState) {
+    BASE_STATES.put(basePath, baseState);
+  }
+
+  /**
+   * Makes the next commit published to the table fail as a conflict with a commit of another writer of the table
+   * format, before the commit is recorded.
+   */
+  public static void failNextCommitWithConflict(String basePath) {
+    CONFLICTING_NEXT_COMMIT.add(basePath);
+  }
+
   public static void tearDown() {
+    BASE_STATES.clear();
+    CONFLICTING_NEXT_COMMIT.clear();
     RECORDED_INSTANTS.clear();
     INIT_PROPERTIES.clear();
     ROW_LINEAGE.clear();
@@ -157,6 +180,10 @@ public class TestTableFormat implements HoodieTableFormat {
   public void commit(HoodieCommitMetadata commitMetadata, HoodieInstant completedInstant, 
                     HoodieEngineContext engineContext, HoodieTableMetaClient metaClient, 
                     FileSystemViewManager viewManager) {
+    if (CONFLICTING_NEXT_COMMIT.remove(metaClient.getBasePath().toString())) {
+      throw new HoodieWriteConflictException("Instant " + completedInstant.requestedTime()
+          + " conflicts with a commit of another writer of the test format");
+    }
     RECORDED_INSTANTS.putIfAbsent(metaClient.getBasePath().toString(), new CopyOnWriteArrayList<>());
     RECORDED_INSTANTS.get(metaClient.getBasePath().toString()).add(completedInstant);
     if (rowLineageEnabled) {
@@ -199,6 +226,13 @@ public class TestTableFormat implements HoodieTableFormat {
   @Override
   public void restore(HoodieInstant restoreCompletedInstant, HoodieEngineContext engineContext, HoodieTableMetaClient metaClient, FileSystemViewManager viewManager) {
     RECORDED_INSTANTS.get(metaClient.getBasePath().toString()).add(restoreCompletedInstant);
+  }
+
+  @Override
+  public Option<ExternalChanges> getExternalChanges(HoodieEngineContext engineContext, HoodieTableMetaClient metaClient,
+                                                    TypedProperties writeProps) {
+    Map<String, String> baseState = BASE_STATES.get(metaClient.getBasePath().toString());
+    return baseState == null ? Option.empty() : Option.of(() -> baseState);
   }
 
   @Override

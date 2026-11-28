@@ -31,6 +31,7 @@ import org.apache.hudi.client.transaction.TransactionManager;
 import org.apache.hudi.client.transaction.TransactionUtils;
 import org.apache.hudi.client.validator.PreWriteValidatorUtils;
 import org.apache.hudi.common.HoodiePendingRollbackInfo;
+import org.apache.hudi.common.HoodieTableFormat;
 import org.apache.hudi.common.config.HoodieCommonConfig;
 import org.apache.hudi.common.data.HoodieData;
 import org.apache.hudi.common.engine.HoodieEngineContext;
@@ -152,6 +153,9 @@ public abstract class BaseHoodieWriteClient<T, I, K, O> extends BaseHoodieClient
   // The operation type of each instant started by preWrite, since table services and other writes of
   // this client can run between a write and its commit
   private final transient Map<String, WriteOperationType> operationTypesByInstant = new ConcurrentHashMap<>();
+  // The table format state each instant started by startCommit was computed against, merged into its commit's extra
+  // metadata, see HoodieTableFormat#getExternalChanges
+  private final transient Map<String, Map<String, String>> tableFormatBaseStatesByInstant = new ConcurrentHashMap<>();
 
   protected transient Timer.Context writeTimer = null;
 
@@ -259,7 +263,7 @@ public abstract class BaseHoodieWriteClient<T, I, K, O> extends BaseHoodieClient
     if (!config.allowEmptyCommit() && tableWriteStats.isEmptyDataTableWriteStats()) {
       return true;
     }
-    extraMetadata = updateExtraMetadata(extraMetadata);
+    extraMetadata = withTableFormatBaseState(instantTime, updateExtraMetadata(extraMetadata));
     log.info("Committing {} action {}", instantTime, commitActionType);
     // Create a Hoodie table which encapsulated the commits and files visible
     HoodieTable table = hoodieTableOpt.orElse(createTable(config));
@@ -1181,6 +1185,10 @@ public abstract class BaseHoodieWriteClient<T, I, K, O> extends BaseHoodieClient
     runPreWriteCleanerPolicy(metaClient);
     CleanerUtils.rollbackFailedWrites(config.getFailedWritesCleanPolicy(),
         HoodieTimeline.COMMIT_ACTION, () -> tableServiceClient.rollbackFailedWrites(metaClient));
+    Option<Map<String, String>> tableFormatBaseState = metaClient.isMetadataTable()
+        ? Option.empty()
+        : metaClient.getTableFormat().getExternalChanges(context, metaClient, config.getProps())
+            .map(HoodieTableFormat.ExternalChanges::getBaseState);
 
     txnManager.beginStateChange(Option.empty(), lastCompletedTxnAndMetadata.map(Pair::getLeft));
     String instantTime = null;
@@ -1218,7 +1226,20 @@ public abstract class BaseHoodieWriteClient<T, I, K, O> extends BaseHoodieClient
     } finally {
       txnManager.endStateChange(Option.ofNullable(instant));
     }
+    if (tableFormatBaseState.isPresent()) {
+      tableFormatBaseStatesByInstant.put(instantTime, tableFormatBaseState.get());
+    }
     return instantTime;
+  }
+
+  private Option<Map<String, String>> withTableFormatBaseState(String instantTime, Option<Map<String, String>> extraMetadata) {
+    Map<String, String> baseState = tableFormatBaseStatesByInstant.get(instantTime);
+    if (baseState == null || baseState.isEmpty()) {
+      return extraMetadata;
+    }
+    Map<String, String> merged = new HashMap<>(extraMetadata.orElse(Collections.emptyMap()));
+    merged.putAll(baseState);
+    return Option.of(merged);
   }
 
   /**
@@ -1706,6 +1727,7 @@ public abstract class BaseHoodieWriteClient<T, I, K, O> extends BaseHoodieClient
     // stop heartbeat for instant
     heartbeatClient.stop(instantTime);
     operationTypesByInstant.remove(instantTime);
+    tableFormatBaseStatesByInstant.remove(instantTime);
   }
 
   @Override

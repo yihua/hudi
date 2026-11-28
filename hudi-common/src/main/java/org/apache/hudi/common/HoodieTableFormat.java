@@ -19,17 +19,20 @@
 package org.apache.hudi.common;
 
 import org.apache.hudi.avro.model.HoodieCleanMetadata;
+import org.apache.hudi.common.config.TypedProperties;
 import org.apache.hudi.common.engine.HoodieEngineContext;
 import org.apache.hudi.common.model.HoodieCommitMetadata;
 import org.apache.hudi.common.table.HoodieTableMetaClient;
 import org.apache.hudi.common.table.timeline.HoodieInstant;
 import org.apache.hudi.common.table.timeline.TimelineFactory;
 import org.apache.hudi.common.table.view.FileSystemViewManager;
+import org.apache.hudi.common.util.Option;
 import org.apache.hudi.metadata.TableMetadataFactory;
 
 import java.io.Serializable;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Properties;
 import java.util.function.Supplier;
 
@@ -58,6 +61,8 @@ public interface HoodieTableFormat extends Serializable {
    * @param engineContext engine context used for execution - local,spark or flink etc.
    * @param metaClient metaClient from HoodieTable.
    * @param viewManager viewManager from HoodieTable.
+   * @throws org.apache.hudi.exception.HoodieWriteConflictException when another writer of the table format committed
+   *     a change the commit conflicts with. The instant then stays pending and is rolled back as a failed write.
    */
 
   default void commit(
@@ -168,6 +173,36 @@ public interface HoodieTableFormat extends Serializable {
    */
   default List<FormatMetaColumn> getFormatMetaColumns() {
     return Collections.emptyList();
+  }
+
+  /**
+   * Returns the changes that writers of the table format made to the table outside Hudi, computed against one state
+   * of the table format's metadata, or empty for a table format without other writers, the default. A write client
+   * calls it before it requests the instant of a write and keeps {@link ExternalChanges#getBaseState()} in the extra
+   * metadata of the write's commit, so that {@link #commit} can check the commit against what other writers committed
+   * since.
+   *
+   * @param engineContext engine context of the write client.
+   * @param metaClient    metaClient of the table.
+   * @param writeProps    properties of the write config.
+   */
+  default Option<ExternalChanges> getExternalChanges(
+      HoodieEngineContext engineContext,
+      HoodieTableMetaClient metaClient,
+      TypedProperties writeProps) {
+    return Option.empty();
+  }
+
+  /**
+   * Changes that writers of a table format made to the table outside Hudi, see {@link #getExternalChanges}.
+   */
+  interface ExternalChanges extends Serializable {
+
+    /**
+     * Returns the state of the table format's metadata the changes are computed against, as entries of commit extra
+     * metadata.
+     */
+    Map<String, String> getBaseState();
   }
 
   /**
