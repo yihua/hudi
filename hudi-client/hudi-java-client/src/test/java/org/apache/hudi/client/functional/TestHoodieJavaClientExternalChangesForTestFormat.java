@@ -227,6 +227,26 @@ public class TestHoodieJavaClientExternalChangesForTestFormat extends HoodieJava
         "the plan must follow the adoption: " + clustering + " " + adoptions);
   }
 
+  /**
+   * Adopting on its own writes the adoption commit without a write, and returns nothing to adopt
+   * once the changes are adopted.
+   */
+  @Test
+  void adoptionRunsWithoutAWrite() throws Exception {
+    HoodieJavaWriteClient client = getHoodieWriteClient(adoptionConfig(false));
+    List<HoodieRecord> inserts = dataGen.generateInsertsForPartition("001", 3, PARTITION);
+    write(client, inserts);
+    assertFalse(client.adoptExternalChanges().isPresent());
+    TestTableFormat.setExternalChanges(basePath, new ArrayList<>(dataGen.generateUpdates("002", inserts.subList(0, 1))));
+
+    Option<String> adoption = client.adoptExternalChanges();
+
+    assertTrue(adoption.isPresent());
+    assertEquals(Collections.singletonList(adoption.get()), TestTableFormat.getAdoptionInstants(basePath));
+    assertEquals("rider-002", readRiders().get(inserts.get(0).getRecordKey()));
+    assertFalse(client.adoptExternalChanges().isPresent());
+  }
+
   private HoodieWriteConfig adoptionConfig(boolean metadataTable) {
     return getConfigBuilder(HoodieTestDataGenerator.TRIP_EXAMPLE_SCHEMA, HoodieIndex.IndexType.SIMPLE)
         .withMetadataConfig(HoodieMetadataConfig.newBuilder().enable(metadataTable).build())

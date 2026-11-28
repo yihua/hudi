@@ -1259,7 +1259,25 @@ public abstract class BaseHoodieWriteClient<T, I, K, O> extends BaseHoodieClient
     return Option.of(changes.get().getBaseState());
   }
 
-  private void commitExternalChanges(HoodieTableFormat.ExternalChanges changes, HoodieTableMetaClient metaClient) {
+  /**
+   * Adopts the changes other writers made to the table through its table format, see
+   * {@link HoodieTableFormat#getExternalChanges}, as a commit of this client, without starting a write. A write and the
+   * scheduling of a compaction or clustering adopt first by themselves; this lets Hudi readers see the changes without
+   * waiting for the next write.
+   *
+   * @return the instant of the commit, or empty when there was nothing to adopt
+   */
+  public Option<String> adoptExternalChanges() {
+    HoodieTableMetaClient metaClient = createMetaClient(true);
+    Option<HoodieTableFormat.ExternalChanges> changes =
+        metaClient.getTableFormat().getExternalChanges(context, metaClient, config.getProps());
+    if (!changes.isPresent() || changes.get().getSplits().isEmpty()) {
+      return Option.empty();
+    }
+    return Option.of(commitExternalChanges(changes.get(), metaClient));
+  }
+
+  private String commitExternalChanges(HoodieTableFormat.ExternalChanges changes, HoodieTableMetaClient metaClient) {
     WriteOperationType writeOperationType = operationType;
     adoptionBaseState = changes.getBaseState();
     try {
@@ -1271,6 +1289,7 @@ public abstract class BaseHoodieWriteClient<T, I, K, O> extends BaseHoodieClient
             + metaClient.getTableFormat().getName() + " at instant " + instantTime);
       }
       log.info("Adopted the external changes of table format {} at instant {}", metaClient.getTableFormat().getName(), instantTime);
+      return instantTime;
     } finally {
       adoptionBaseState = null;
       operationType = writeOperationType;

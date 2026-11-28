@@ -88,6 +88,7 @@ object HoodieProcedures {
       ,(RepairOverwriteHoodiePropsProcedure.NAME, RepairOverwriteHoodiePropsProcedure.builder)
       ,(RepairOrphanFilesProcedure.NAME, RepairOrphanFilesProcedure.builder)
       ,(RunCleanProcedure.NAME, RunCleanProcedure.builder)
+      ,(AdoptExternalChangesProcedure.NAME, AdoptExternalChangesProcedure.builder)
       ,(ValidateHoodieSyncProcedure.NAME, ValidateHoodieSyncProcedure.builder)
       ,(ShowInvalidParquetProcedure.NAME, ShowInvalidParquetProcedure.builder)
       ,(HiveSyncProcedure.NAME, HiveSyncProcedure.builder)
