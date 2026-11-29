@@ -273,6 +273,9 @@ class TestStreamerUtil {
     configs.put("hoodie.timeline.path", "timeline");
     configs.put("hoodie.timeline.history.path", "history");
     if (partitioned) {
+      // Recorded for a partitioned table when it is created, on from table version 10.
+      configs.put("hoodie.datasource.write.partitionpath.timestamp.fractional.seconds",
+          String.valueOf(version.greaterThanOrEquals(HoodieTableVersion.TEN)));
       configs.put("hoodie.table.partition.fields", "p0,p1");
     }
     if (version.lesserThan(HoodieTableVersion.EIGHT)) {
