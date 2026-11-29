@@ -96,7 +96,6 @@ public class TestTableFormat implements HoodieTableFormat {
   private static final Map<String, List<HoodieInstant>> RECORDED_INSTANTS = new ConcurrentHashMap<>();
   private static final Map<String, Properties> INIT_PROPERTIES = new ConcurrentHashMap<>();
   private static final Map<String, TableRowLineage> ROW_LINEAGE = new ConcurrentHashMap<>();
-  private static final Map<String, Map<String, String>> BASE_STATES = new ConcurrentHashMap<>();
   private static final Set<String> CONFLICTING_NEXT_COMMIT = ConcurrentHashMap.newKeySet();
   private static final Map<String, List<HoodieRecord>> EXTERNAL_CHANGES = new ConcurrentHashMap<>();
   private static final Map<String, List<String>> ADOPTION_INSTANTS = new ConcurrentHashMap<>();
@@ -136,14 +135,6 @@ public class TestTableFormat implements HoodieTableFormat {
   }
 
   /**
-   * Makes the table format report the given state of its metadata as the state the external changes of each write to
-   * the table are computed against, see {@link #getExternalChanges}.
-   */
-  public static void setBaseState(String basePath, Map<String, String> baseState) {
-    BASE_STATES.put(basePath, baseState);
-  }
-
-  /**
    * Makes the next commit published to the table fail as a conflict with a commit of another writer of the table
    * format, before the commit is recorded.
    */
@@ -169,7 +160,6 @@ public class TestTableFormat implements HoodieTableFormat {
   public static void tearDown() {
     EXTERNAL_CHANGES.clear();
     ADOPTION_INSTANTS.clear();
-    BASE_STATES.clear();
     CONFLICTING_NEXT_COMMIT.clear();
     RECORDED_INSTANTS.clear();
     INIT_PROPERTIES.clear();
@@ -276,30 +266,21 @@ public class TestTableFormat implements HoodieTableFormat {
   public Option<ExternalChanges> getExternalChanges(HoodieEngineContext engineContext, HoodieTableMetaClient metaClient,
                                                     TypedProperties writeProps) {
     String basePath = metaClient.getBasePath().toString();
-    Map<String, String> baseState = BASE_STATES.getOrDefault(basePath, Collections.emptyMap());
     List<HoodieRecord> records = EXTERNAL_CHANGES.remove(basePath);
     if (records == null) {
-      return BASE_STATES.containsKey(basePath) ? Option.of(new TestExternalChanges(baseState, Collections.emptyList()))
-          : Option.empty();
+      return Option.empty();
     }
     if (records.isEmpty()) {
       throw new HoodieException("The external changes of table " + basePath + " cannot be adopted");
     }
-    return Option.of(new TestExternalChanges(baseState, records));
+    return Option.of(new TestExternalChanges(records));
   }
 
   private static class TestExternalChanges implements ExternalChanges {
-    private final Map<String, String> baseState;
     private final List<HoodieRecord> records;
 
-    TestExternalChanges(Map<String, String> baseState, List<HoodieRecord> records) {
-      this.baseState = baseState;
+    TestExternalChanges(List<HoodieRecord> records) {
       this.records = records;
-    }
-
-    @Override
-    public Map<String, String> getBaseState() {
-      return baseState;
     }
 
     @Override

@@ -190,11 +190,9 @@ public interface HoodieTableFormat extends Serializable {
   }
 
   /**
-   * Returns the changes that writers of the table format made to the table outside Hudi, computed against one state
-   * of the table format's metadata, or empty for a table format without other writers, the default. A write client
-   * calls it before it requests the instant of a write and keeps {@link ExternalChanges#getBaseState()} in the extra
-   * metadata of the write's commit, so that {@link #commit} can check the commit against what other writers committed
-   * since.
+   * Returns the changes that writers of the table format made to the table outside Hudi and Hudi has not adopted yet,
+   * or empty when there are none, the default. A write client calls it before it requests the instant of a write and
+   * before it schedules a compaction or clustering, and adopts the changes as a commit of its own first.
    *
    * @param engineContext engine context of the write client.
    * @param metaClient    metaClient of the table.
@@ -208,26 +206,16 @@ public interface HoodieTableFormat extends Serializable {
   }
 
   /**
-   * Changes that writers of a table format made to the table outside Hudi, see {@link #getExternalChanges}. When it has
-   * splits, the write client adopts the changes before the write: it reads every split on the engine's executors and
-   * upserts the records as one commit of its own, with {@link #getExtraMetadata()} and the base state in its extra
-   * metadata, and the write starts on top of that commit.
+   * Changes that writers of a table format made to the table outside Hudi, see {@link #getExternalChanges}. The write
+   * client reads every split on the engine's executors and upserts the records as one commit, with
+   * {@link #getExtraMetadata()} in its extra metadata.
    */
   interface ExternalChanges extends Serializable {
 
     /**
-     * Returns the state of the table format's metadata the changes are computed against, as entries of commit extra
-     * metadata.
+     * Returns the units the changes are read in, in the order the changes were made.
      */
-    Map<String, String> getBaseState();
-
-    /**
-     * Returns the units the changes are read in, in the order the changes were made, none when there is nothing to
-     * adopt.
-     */
-    default List<ExternalChangeSplit> getSplits() {
-      return Collections.emptyList();
-    }
+    List<ExternalChangeSplit> getSplits();
 
     /**
      * Reads one split, on an executor: the records the changes upsert, in the order they were written, and a record
@@ -235,17 +223,13 @@ public interface HoodieTableFormat extends Serializable {
      * key, a record with data wins over a delete, as when another writer updates a row by deleting it and adding its new
      * version, and of the records with data, the one read last, from the latest split, wins.
      */
-    default Iterator<HoodieRecord> read(ExternalChangeSplit split, StorageConfiguration<?> storageConf) {
-      throw new UnsupportedOperationException("Table format has no external changes to read");
-    }
+    Iterator<HoodieRecord> read(ExternalChangeSplit split, StorageConfiguration<?> storageConf);
 
     /**
      * Returns the extra metadata of the commit that adopts the changes, which the table format's {@link #commit} reads
      * back.
      */
-    default Map<String, String> getExtraMetadata() {
-      return Collections.emptyMap();
-    }
+    Map<String, String> getExtraMetadata();
   }
 
   /**

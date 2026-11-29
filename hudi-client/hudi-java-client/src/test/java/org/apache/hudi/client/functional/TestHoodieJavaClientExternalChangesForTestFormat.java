@@ -75,7 +75,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * refuses as a conflict with another writer stays pending until a later write rolls it back as a failed write.
  */
 public class TestHoodieJavaClientExternalChangesForTestFormat extends HoodieJavaClientTestHarness {
-  private static final String BASE_STATE_KEY = "test-format.base-state";
   private static final int HEARTBEAT_INTERVAL_MS = 1000;
   private static final String PARTITION = HoodieTestDataGenerator.DEFAULT_FIRST_PARTITION_PATH;
 
@@ -93,21 +92,6 @@ public class TestHoodieJavaClientExternalChangesForTestFormat extends HoodieJava
   @AfterEach
   void tearDownTestFormat() {
     TestTableFormat.tearDown();
-  }
-
-  @Test
-  void baseStateOfEachWriteIsKeptInItsCommitMetadata() throws Exception {
-    HoodieJavaWriteClient client = getHoodieWriteClient(writeConfig());
-    TestTableFormat.setBaseState(basePath, Collections.singletonMap(BASE_STATE_KEY, "state-1"));
-    String first = commitInserts(client, 10);
-    TestTableFormat.setBaseState(basePath, Collections.singletonMap(BASE_STATE_KEY, "state-2"));
-    String second = commitInserts(client, 10);
-    TestTableFormat.setBaseState(basePath, Collections.emptyMap());
-    String third = commitInserts(client, 10);
-
-    assertEquals("state-1", extraMetadata(first).get(BASE_STATE_KEY));
-    assertEquals("state-2", extraMetadata(second).get(BASE_STATE_KEY));
-    assertFalse(extraMetadata(third).containsKey(BASE_STATE_KEY));
   }
 
   @Test
@@ -159,7 +143,6 @@ public class TestHoodieJavaClientExternalChangesForTestFormat extends HoodieJava
     external.addAll(dataGen.generateUpdates("002", inserts.subList(3, 4)));
     List<HoodieRecord> externalInserts = dataGen.generateInsertsForPartition("002", 2, PARTITION);
     external.addAll(externalInserts);
-    TestTableFormat.setBaseState(basePath, Collections.singletonMap(BASE_STATE_KEY, "plan"));
     TestTableFormat.setExternalChanges(basePath, external);
 
     List<HoodieRecord> next = dataGen.generateInsertsForPartition("003", 1, PARTITION);
@@ -173,8 +156,6 @@ public class TestHoodieJavaClientExternalChangesForTestFormat extends HoodieJava
         commits.filterCompletedInstants().getInstantsAsStream().map(HoodieInstant::requestedTime).collect(Collectors.toList()));
     assertTrue(commits.filterInflightsAndRequested().empty());
     assertEquals("7", extraMetadata(adoptionTime).get(TestTableFormat.ADOPTED_RECORD_COUNT));
-    assertEquals("plan", extraMetadata(adoptionTime).get(BASE_STATE_KEY));
-    assertEquals("plan", extraMetadata(writeTime).get(BASE_STATE_KEY));
     assertEquals(Arrays.asList(insertTime, adoptionTime, writeTime), TestTableFormat.getRecordedInstants(basePath).stream()
         .filter(instant -> instant.getAction().equals(HoodieTimeline.COMMIT_ACTION)).map(HoodieInstant::requestedTime)
         .collect(Collectors.toList()));

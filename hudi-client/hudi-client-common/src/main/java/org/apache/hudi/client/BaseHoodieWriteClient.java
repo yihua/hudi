@@ -157,11 +157,6 @@ public abstract class BaseHoodieWriteClient<T, I, K, O> extends BaseHoodieClient
   // The operation type of each instant started by preWrite, since table services and other writes of
   // this client can run between a write and its commit
   private final transient Map<String, WriteOperationType> operationTypesByInstant = new ConcurrentHashMap<>();
-  // The table format state each instant started by startCommit was computed against, merged into its commit's extra
-  // metadata, see HoodieTableFormat#getExternalChanges
-  private final transient Map<String, Map<String, String>> tableFormatBaseStatesByInstant = new ConcurrentHashMap<>();
-  // The base state of the external changes this client is adopting, while it writes their commit
-  private transient Map<String, String> adoptionBaseState;
 
   protected transient Timer.Context writeTimer = null;
 
@@ -269,7 +264,7 @@ public abstract class BaseHoodieWriteClient<T, I, K, O> extends BaseHoodieClient
     if (!config.allowEmptyCommit() && tableWriteStats.isEmptyDataTableWriteStats()) {
       return true;
     }
-    extraMetadata = withTableFormatBaseState(instantTime, updateExtraMetadata(extraMetadata));
+    extraMetadata = updateExtraMetadata(extraMetadata);
     log.info("Committing {} action {}", instantTime, commitActionType);
     // Create a Hoodie table which encapsulated the commits and files visible
     HoodieTable table = hoodieTableOpt.orElse(createTable(config));
@@ -1184,6 +1179,15 @@ public abstract class BaseHoodieWriteClient<T, I, K, O> extends BaseHoodieClient
    */
   @VisibleForTesting
   String startCommit(Option<String> providedInstantTime, String actionType, HoodieTableMetaClient metaClient) {
+    return startCommit(providedInstantTime, actionType, metaClient, true);
+  }
+
+  /**
+   * @param adoptExternalChangesFirst whether to commit the changes other writers made through the table format before
+   *                                  the instant is requested, see {@link #adoptExternalChanges()}
+   */
+  private String startCommit(Option<String> providedInstantTime, String actionType, HoodieTableMetaClient metaClient,
+                             boolean adoptExternalChangesFirst) {
     if (needsUpgradeOrBackfill(metaClient)) {
       // unclear what instant to use, since upgrade does have a given instant.
       executeUsingTxnManager(Option.empty(), () -> tryUpgrade(metaClient, Option.empty()));
@@ -1191,7 +1195,9 @@ public abstract class BaseHoodieWriteClient<T, I, K, O> extends BaseHoodieClient
     runPreWriteCleanerPolicy(metaClient);
     CleanerUtils.rollbackFailedWrites(config.getFailedWritesCleanPolicy(),
         HoodieTimeline.COMMIT_ACTION, () -> tableServiceClient.rollbackFailedWrites(metaClient));
-    Option<Map<String, String>> tableFormatBaseState = adoptExternalChanges(metaClient);
+    if (adoptExternalChangesFirst) {
+      adoptExternalChanges(metaClient);
+    }
 
     txnManager.beginStateChange(Option.empty(), lastCompletedTxnAndMetadata.map(Pair::getLeft));
     String instantTime = null;
@@ -1229,35 +1235,7 @@ public abstract class BaseHoodieWriteClient<T, I, K, O> extends BaseHoodieClient
     } finally {
       txnManager.endStateChange(Option.ofNullable(instant));
     }
-    if (tableFormatBaseState.isPresent()) {
-      tableFormatBaseStatesByInstant.put(instantTime, tableFormatBaseState.get());
-    }
     return instantTime;
-  }
-
-  /**
-   * Adopts the changes other writers made to the table through its table format, see
-   * {@link HoodieTableFormat#getExternalChanges}, as a commit of this client, and returns the base state the changes
-   * were computed against, which is also the base state of what this client writes next. While the adoption's own
-   * commit starts, returns the adoption's base state and adopts nothing.
-   */
-  private Option<Map<String, String>> adoptExternalChanges(HoodieTableMetaClient metaClient) {
-    if (metaClient.isMetadataTable()) {
-      return Option.empty();
-    }
-    if (adoptionBaseState != null) {
-      return Option.of(adoptionBaseState);
-    }
-    Option<HoodieTableFormat.ExternalChanges> changes =
-        metaClient.getTableFormat().getExternalChanges(context, metaClient, config.getProps());
-    if (!changes.isPresent()) {
-      return Option.empty();
-    }
-    if (!changes.get().getSplits().isEmpty()) {
-      commitExternalChanges(changes.get(), metaClient);
-      metaClient.reloadActiveTimeline();
-    }
-    return Option.of(changes.get().getBaseState());
   }
 
   /**
@@ -1269,30 +1247,31 @@ public abstract class BaseHoodieWriteClient<T, I, K, O> extends BaseHoodieClient
    * @return the instant of the commit, or empty when there was nothing to adopt
    */
   public Option<String> adoptExternalChanges() {
-    HoodieTableMetaClient metaClient = createMetaClient(true);
-    Option<HoodieTableFormat.ExternalChanges> changes =
-        metaClient.getTableFormat().getExternalChanges(context, metaClient, config.getProps());
-    if (!changes.isPresent() || changes.get().getSplits().isEmpty()) {
-      return Option.empty();
-    }
-    return Option.of(commitExternalChanges(changes.get(), metaClient));
+    return adoptExternalChanges(createMetaClient(true));
   }
 
-  private String commitExternalChanges(HoodieTableFormat.ExternalChanges changes, HoodieTableMetaClient metaClient) {
+  private Option<String> adoptExternalChanges(HoodieTableMetaClient metaClient) {
+    if (metaClient.isMetadataTable()) {
+      return Option.empty();
+    }
+    Option<HoodieTableFormat.ExternalChanges> changes =
+        metaClient.getTableFormat().getExternalChanges(context, metaClient, config.getProps());
+    if (!changes.isPresent()) {
+      return Option.empty();
+    }
     WriteOperationType writeOperationType = operationType;
-    adoptionBaseState = changes.getBaseState();
     try {
-      String instantTime = startCommit(Option.empty(), metaClient.getCommitActionType(), metaClient);
-      HoodieData<HoodieRecord<T>> records = readExternalChanges(context, changes, metaClient.getStorageConf());
+      String instantTime = startCommit(Option.empty(), metaClient.getCommitActionType(), metaClient, false);
+      HoodieData<HoodieRecord<T>> records = readExternalChanges(context, changes.get(), metaClient.getStorageConf());
       O writeStatuses = upsert(createWriteInput(records), instantTime);
-      if (!commit(instantTime, writeStatuses, Option.of(new HashMap<>(changes.getExtraMetadata())))) {
+      if (!commit(instantTime, writeStatuses, Option.of(new HashMap<>(changes.get().getExtraMetadata())))) {
         throw new HoodieCommitException("Failed to commit the changes adopted by table format "
             + metaClient.getTableFormat().getName() + " at instant " + instantTime);
       }
       log.info("Adopted the external changes of table format {} at instant {}", metaClient.getTableFormat().getName(), instantTime);
-      return instantTime;
+      metaClient.reloadActiveTimeline();
+      return Option.of(instantTime);
     } finally {
-      adoptionBaseState = null;
       operationType = writeOperationType;
     }
   }
@@ -1357,16 +1336,6 @@ public abstract class BaseHoodieWriteClient<T, I, K, O> extends BaseHoodieClient
    */
   protected I createWriteInput(HoodieData<HoodieRecord<T>> records) {
     throw new HoodieNotSupportedException(getClass().getSimpleName() + " does not write changes adopted by a table format");
-  }
-
-  private Option<Map<String, String>> withTableFormatBaseState(String instantTime, Option<Map<String, String>> extraMetadata) {
-    Map<String, String> baseState = tableFormatBaseStatesByInstant.get(instantTime);
-    if (baseState == null || baseState.isEmpty()) {
-      return extraMetadata;
-    }
-    Map<String, String> merged = new HashMap<>(extraMetadata.orElse(Collections.emptyMap()));
-    merged.putAll(baseState);
-    return Option.of(merged);
   }
 
   /**
@@ -1859,7 +1828,6 @@ public abstract class BaseHoodieWriteClient<T, I, K, O> extends BaseHoodieClient
     // stop heartbeat for instant
     heartbeatClient.stop(instantTime);
     operationTypesByInstant.remove(instantTime);
-    tableFormatBaseStatesByInstant.remove(instantTime);
   }
 
   @Override
