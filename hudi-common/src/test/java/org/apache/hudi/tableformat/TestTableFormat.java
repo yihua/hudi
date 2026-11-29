@@ -49,6 +49,7 @@ import lombok.NoArgsConstructor;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -86,6 +87,11 @@ public class TestTableFormat implements HoodieTableFormat {
   public static final String INSTANT_TIME_COLUMN = "_test_instant_time";
   public static final String FIRST_INSTANT_TIME_COLUMN = "_test_first_instant_time";
   public static final String METADATA_TABLE_ENABLED = HoodieTableConfig.TABLE_FORMAT.key() + ".test.metadata.table.enabled";
+  /**
+   * When true, the format asks for optimistic concurrency control with an in-process lock, see
+   * {@link #getWriteConfigDefaults}.
+   */
+  public static final String WRITE_CONFIG_DEFAULTS_ENABLED = HoodieTableConfig.TABLE_FORMAT.key() + ".test.write.config.defaults";
 
   private static final Map<String, List<HoodieInstant>> RECORDED_INSTANTS = new ConcurrentHashMap<>();
   private static final Map<String, Properties> INIT_PROPERTIES = new ConcurrentHashMap<>();
@@ -183,6 +189,17 @@ public class TestTableFormat implements HoodieTableFormat {
     rowLineageEnabled = Boolean.parseBoolean(properties.getProperty(ROW_LINEAGE_ENABLED, "false"));
     instantTimeColumnEnabled = Boolean.parseBoolean(properties.getProperty(INSTANT_TIME_COLUMN_ENABLED, "false"));
     metadataTableEnabled = Boolean.parseBoolean(properties.getProperty(METADATA_TABLE_ENABLED, "false"));
+  }
+
+  @Override
+  public Map<String, String> getWriteConfigDefaults(TypedProperties writeProps) {
+    if (!Boolean.parseBoolean(writeProps.getProperty(WRITE_CONFIG_DEFAULTS_ENABLED, "false"))) {
+      return Collections.emptyMap();
+    }
+    Map<String, String> defaults = new HashMap<>();
+    defaults.put("hoodie.write.concurrency.mode", "OPTIMISTIC_CONCURRENCY_CONTROL");
+    defaults.put("hoodie.write.lock.provider", "org.apache.hudi.client.transaction.lock.InProcessLockProvider");
+    return defaults;
   }
 
   @Override
