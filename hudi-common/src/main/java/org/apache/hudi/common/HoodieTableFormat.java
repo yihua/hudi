@@ -179,6 +179,17 @@ public interface HoodieTableFormat extends Serializable {
   }
 
   /**
+   * Returns the write configs the table format needs, which a write config takes for each key its writer does not set,
+   * before it derives its other defaults from them. A table format whose tables other writers share uses it so that a
+   * writer needs no concurrency setting of its own. None by default.
+   *
+   * @param writeProps properties the writer set, including the table's base path.
+   */
+  default Map<String, String> getWriteConfigDefaults(TypedProperties writeProps) {
+    return Collections.emptyMap();
+  }
+
+  /**
    * Returns the changes that writers of the table format made to the table outside Hudi, computed against one state
    * of the table format's metadata, or empty for a table format without other writers, the default. A write client
    * calls it before it requests the instant of a write and keeps {@link ExternalChanges#getBaseState()} in the extra
@@ -211,16 +222,18 @@ public interface HoodieTableFormat extends Serializable {
     Map<String, String> getBaseState();
 
     /**
-     * Returns the units the changes are read in, none when there is nothing to adopt.
+     * Returns the units the changes are read in, in the order the changes were made, none when there is nothing to
+     * adopt.
      */
     default List<ExternalChangeSplit> getSplits() {
       return Collections.emptyList();
     }
 
     /**
-     * Reads one split, on an executor: the records the changes upsert, and a record without data, such as a
-     * {@code HoodieEmptyRecord}, for each key they delete. Of the records of all splits with one key, a record with data
-     * wins over a delete, as when another writer updates a row by deleting it and adding its new version.
+     * Reads one split, on an executor: the records the changes upsert, in the order they were written, and a record
+     * without data, such as a {@code HoodieEmptyRecord}, for each key they delete. Of the records of all splits with one
+     * key, a record with data wins over a delete, as when another writer updates a row by deleting it and adding its new
+     * version, and of the records with data, the one read last, from the latest split, wins.
      */
     default Iterator<HoodieRecord> read(ExternalChangeSplit split, StorageConfiguration<?> storageConf) {
       throw new UnsupportedOperationException("Table format has no external changes to read");

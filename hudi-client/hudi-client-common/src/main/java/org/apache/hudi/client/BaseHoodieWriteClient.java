@@ -115,6 +115,7 @@ import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
@@ -1298,18 +1299,57 @@ public abstract class BaseHoodieWriteClient<T, I, K, O> extends BaseHoodieClient
 
   /**
    * Reads the splits of external changes on the engine's executors. Of the records with one key, one with data wins
-   * over a delete, see {@link HoodieTableFormat.ExternalChanges#read}.
+   * over a delete, and of two with data, the one read later, see {@link HoodieTableFormat.ExternalChanges#read}.
    */
   @SuppressWarnings({"unchecked", "rawtypes"})
   private static <T> HoodieData<HoodieRecord<T>> readExternalChanges(
       HoodieEngineContext context, HoodieTableFormat.ExternalChanges changes, StorageConfiguration<?> storageConf) {
     List<HoodieTableFormat.ExternalChangeSplit> splits = changes.getSplits();
+    List<Pair<Integer, HoodieTableFormat.ExternalChangeSplit>> indexedSplits = new ArrayList<>(splits.size());
+    for (int i = 0; i < splits.size(); i++) {
+      indexedSplits.add(Pair.of(i, splits.get(i)));
+    }
     int parallelism = Math.max(1, splits.size());
-    return context.parallelize(splits, parallelism)
-        .flatMap(split -> (Iterator<HoodieRecord<T>>) (Iterator) changes.read(split, storageConf))
-        .mapToPair(record -> Pair.of(record.getKey(), record))
-        .reduceByKey((left, right) -> left instanceof HoodieEmptyRecord ? right : left, parallelism)
-        .values();
+    return context.parallelize(indexedSplits, parallelism)
+        .flatMap(indexedSplit -> readInOrder(indexedSplit.getLeft(),
+            (Iterator<HoodieRecord<T>>) (Iterator) changes.read(indexedSplit.getRight(), storageConf)))
+        .mapToPair(ordered -> Pair.of(ordered.getRight().getKey(), ordered))
+        .reduceByKey(BaseHoodieWriteClient::laterExternalChange, parallelism)
+        .values()
+        .map(Pair::getRight);
+  }
+
+  /**
+   * Pairs each record of a split with its order among all the records of the external changes: the split's index,
+   * then the record's position in it.
+   */
+  private static <T> Iterator<Pair<Pair<Integer, Long>, HoodieRecord<T>>> readInOrder(int splitIndex,
+                                                                                      Iterator<HoodieRecord<T>> records) {
+    return new Iterator<Pair<Pair<Integer, Long>, HoodieRecord<T>>>() {
+      private long position = 0;
+
+      @Override
+      public boolean hasNext() {
+        return records.hasNext();
+      }
+
+      @Override
+      public Pair<Pair<Integer, Long>, HoodieRecord<T>> next() {
+        return Pair.of(Pair.of(splitIndex, position++), records.next());
+      }
+    };
+  }
+
+  private static <T> Pair<Pair<Integer, Long>, HoodieRecord<T>> laterExternalChange(
+      Pair<Pair<Integer, Long>, HoodieRecord<T>> left, Pair<Pair<Integer, Long>, HoodieRecord<T>> right) {
+    boolean leftDeletes = left.getRight() instanceof HoodieEmptyRecord;
+    boolean rightDeletes = right.getRight() instanceof HoodieEmptyRecord;
+    if (leftDeletes != rightDeletes) {
+      return leftDeletes ? right : left;
+    }
+    int bySplit = Integer.compare(left.getLeft().getLeft(), right.getLeft().getLeft());
+    int byPosition = Long.compare(left.getLeft().getRight(), right.getLeft().getRight());
+    return bySplit > 0 || (bySplit == 0 && byPosition > 0) ? left : right;
   }
 
   /**

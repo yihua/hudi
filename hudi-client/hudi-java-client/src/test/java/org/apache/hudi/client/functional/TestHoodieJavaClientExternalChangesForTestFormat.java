@@ -195,6 +195,29 @@ public class TestHoodieJavaClientExternalChangesForTestFormat extends HoodieJava
   }
 
   /**
+   * Two changes of another writer to one key are adopted as the later one, whatever order the engine reads the splits
+   * in.
+   */
+  @Test
+  void laterExternalChangeOfAKeyWins() throws Exception {
+    HoodieJavaWriteClient client = getHoodieWriteClient(adoptionConfig(false));
+    List<HoodieRecord> inserts = dataGen.generateInsertsForPartition("001", 2, PARTITION);
+    write(client, inserts);
+    List<HoodieRecord> external = new ArrayList<>(dataGen.generateUpdates("002", inserts.subList(0, 1)));
+    external.addAll(dataGen.generateUpdates("003", inserts.subList(0, 1)));
+    external.add(dataGen.generateDeleteRecord(inserts.get(1)));
+    external.addAll(dataGen.generateUpdates("004", inserts.subList(1, 2)));
+    external.addAll(dataGen.generateUpdates("005", inserts.subList(1, 2)));
+    TestTableFormat.setExternalChanges(basePath, external);
+
+    client.adoptExternalChanges();
+
+    Map<String, String> riders = readRiders();
+    assertEquals("rider-003", riders.get(inserts.get(0).getRecordKey()));
+    assertEquals("rider-005", riders.get(inserts.get(1).getRecordKey()));
+  }
+
+  /**
    * An adoption that fails fails the write before it starts its instant.
    */
   @Test
