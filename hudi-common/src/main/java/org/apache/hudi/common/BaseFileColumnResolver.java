@@ -21,7 +21,8 @@ package org.apache.hudi.common;
 import java.io.Serializable;
 
 /**
- * Resolves the values of a {@link FormatMetaColumn} for the records of one base file that a rewrite carries over.
+ * Resolves the values of a {@link FormatMetaColumn} for the records of one base file that a rewrite carries over, or
+ * that an update in the update-as-delete-insert write mode replaces.
  */
 public interface BaseFileColumnResolver extends Serializable {
 

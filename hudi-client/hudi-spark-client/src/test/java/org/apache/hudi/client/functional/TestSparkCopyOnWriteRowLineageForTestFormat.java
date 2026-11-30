@@ -38,6 +38,7 @@ import org.apache.hudi.common.util.collection.Pair;
 import org.apache.hudi.config.HoodieClusteringConfig;
 import org.apache.hudi.config.HoodieWriteConfig;
 import org.apache.hudi.index.HoodieIndex;
+import org.apache.hudi.keygen.constant.KeyGeneratorOptions;
 import org.apache.hudi.table.HoodieSparkTable;
 import org.apache.hudi.tableformat.TestTableFormat;
 import org.apache.hudi.testutils.SparkClientFunctionalTestHarness;
@@ -55,6 +56,8 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -79,7 +82,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * Functional test for the row lineage columns of an external table format, see
  * {@link org.apache.hudi.common.HoodieTableFormat#getFormatMetaColumns()}, on a copy-on-write table written
- * with the Spark write client. Reading and writing Spark records needs the Spark version adapter of the
+ * with the Spark write client, and on a merge-on-read table in the update-as-delete-insert write mode. Reading and writing Spark records needs the Spark version adapter of the
  * Spark datasource modules, where a subclass runs this test with Spark records.
  */
 @Tag("functional")
@@ -115,9 +118,15 @@ public class TestSparkCopyOnWriteRowLineageForTestFormat extends SparkClientFunc
 
   protected HoodieWriteConfig buildConfig(HoodieTableMetaClient metaClient, HoodieRecordType recordType, long smallFileSize,
                                           HoodieClusteringConfig clusteringConfig) {
+    return buildConfig(metaClient, recordType, smallFileSize, clusteringConfig, Collections.emptyMap());
+  }
+
+  protected HoodieWriteConfig buildConfig(HoodieTableMetaClient metaClient, HoodieRecordType recordType, long smallFileSize,
+                                          HoodieClusteringConfig clusteringConfig, Map<String, String> props) {
     HoodieWriteConfig.Builder configBuilder = getConfigBuilder(true, false, HoodieIndex.IndexType.SIMPLE, smallFileSize, clusteringConfig)
         .withMetadataConfig(HoodieMetadataConfig.newBuilder().enable(false).build())
-        .withEmbeddedTimelineServerEnabled(false);
+        .withEmbeddedTimelineServerEnabled(false)
+        .withProps(props);
     if (recordType == HoodieRecordType.SPARK) {
       configBuilder.withRecordMergeImplClasses(DefaultSparkRecordMerger.class.getName());
     }
@@ -196,6 +205,56 @@ public class TestSparkCopyOnWriteRowLineageForTestFormat extends SparkClientFunc
       assertNewRowLineage(tableBasePath, baseFile2, deriveRowLineage(storageConf(), tableBasePath, baseFile2), keys(newInserts), rowLineage1.values());
       assertRowLineageChangesWithCommitSeqNo(storageConf(), tableBasePath, baseFile1, baseFile2, 10, 0);
     }
+  }
+
+  /**
+   * The update-as-delete-insert write mode moves the new version of an updated row of a merge-on-read table to a new
+   * file group, where it keeps the row ID of the row it replaces, whether that row derives its row ID from its
+   * position or stores it, and gets the sequence number of its new base file.
+   */
+  @Test
+  void testMergeOnReadUpdatesAsDeletesAndInsertsKeepRowIds() throws IOException {
+    HoodieRecordType recordType = getRecordType();
+    HoodieTableMetaClient metaClient = initTable(HoodieTableType.MERGE_ON_READ);
+    String tableBasePath = metaClient.getBasePath().toString();
+    Map<String, String> props = new HashMap<>();
+    props.put(KeyGeneratorOptions.RECORDKEY_FIELD_NAME.key(), "_row_key");
+    props.put(HoodieWriteConfig.WRITE_UPDATES_AS_DELETES_AND_INSERTS.key(), "true");
+    HoodieWriteConfig config = buildConfig(metaClient, recordType, 1024 * 1024 * 1024L, HoodieClusteringConfig.newBuilder().build(), props);
+    assertTrue(config.shouldWriteUpdatesAsDeletesAndInserts());
+    HoodieTestDataGenerator dataGen = new HoodieTestDataGenerator(new String[] {PARTITION});
+    try (SparkRDDWriteClient client = getHoodieWriteClient(config)) {
+      List<HoodieRecord> inserts = dataGen.generateInsertsForPartition("001", 10, PARTITION);
+      write(client, toRecordType(inserts, recordType));
+      HoodieBaseFile baseFile1 = getOnlyLatestBaseFile(metaClient);
+      Map<String, Pair<Long, Long>> rowLineage1 = deriveRowLineage(storageConf(), tableBasePath, baseFile1);
+
+      List<HoodieRecord> updates2 = Arrays.asList(inserts.get(1), inserts.get(4), inserts.get(8));
+      write(client, toRecordType(dataGen.generateUpdates("002", updates2), recordType));
+      HoodieBaseFile baseFile2 = getOnlyNewBaseFile(metaClient, Collections.singleton(baseFile1.getFileId()));
+      Map<String, Pair<Long, Long>> expectedStored2 = new HashMap<>();
+      keys(updates2).forEach(key -> expectedStored2.put(key, storedOnUpdate(rowLineage1.get(key))));
+      assertEquals(expectedStored2, new HashMap<>(readStoredRowLineage(storageConf(), baseFile2)));
+      Map<String, Pair<Long, Long>> rowLineage2 = deriveRowLineage(storageConf(), tableBasePath, baseFile2);
+      assertUpdatedRowLineage(tableBasePath, baseFile2, rowLineage2, keys(updates2), rowLineage1);
+
+      List<HoodieRecord> updates3 = Arrays.asList(inserts.get(4), inserts.get(6));
+      write(client, toRecordType(dataGen.generateUpdates("003", updates3), recordType));
+      HoodieBaseFile baseFile3 = getOnlyNewBaseFile(metaClient, new HashSet<>(Arrays.asList(baseFile1.getFileId(), baseFile2.getFileId())));
+      Map<String, Pair<Long, Long>> rowLineageBefore3 = new HashMap<>(rowLineage1);
+      rowLineageBefore3.putAll(rowLineage2);
+      Map<String, Pair<Long, Long>> expectedStored3 = new HashMap<>();
+      keys(updates3).forEach(key -> expectedStored3.put(key, storedOnUpdate(rowLineageBefore3.get(key))));
+      assertEquals(expectedStored3, new HashMap<>(readStoredRowLineage(storageConf(), baseFile3)));
+      assertUpdatedRowLineage(tableBasePath, baseFile3, deriveRowLineage(storageConf(), tableBasePath, baseFile3), keys(updates3), rowLineageBefore3);
+    }
+  }
+
+  private HoodieBaseFile getOnlyNewBaseFile(HoodieTableMetaClient metaClient, Set<String> existingFileIds) {
+    List<HoodieBaseFile> newBaseFiles = getLatestBaseFiles(metaClient).stream()
+        .filter(baseFile -> !existingFileIds.contains(baseFile.getFileId())).collect(Collectors.toList());
+    assertEquals(1, newBaseFiles.size(), "The updated rows are expected in one new file group");
+    return newBaseFiles.get(0);
   }
 
   protected void write(SparkRDDWriteClient client, List<HoodieRecord> records) {

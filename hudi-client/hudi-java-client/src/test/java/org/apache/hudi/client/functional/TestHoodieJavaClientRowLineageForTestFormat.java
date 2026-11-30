@@ -556,33 +556,79 @@ public class TestHoodieJavaClientRowLineageForTestFormat extends HoodieJavaClien
   }
 
   /**
-   * The write mode that writes updates as deletes and inserts writes the new version of an updated row as a new row,
-   * which would give it a new row ID, so the write client refuses it for a table whose format declares format meta
-   * columns. The same table without them takes the writes.
+   * The write mode that writes updates as deletes and inserts moves the new version of an updated row to a new file
+   * group, where it keeps the row ID of the row it replaces and gets the sequence number of its new base file, whether
+   * the replaced row derives its row ID from its position or stores it. Compaction then carries the rows the updates
+   * left in place over with their row IDs. The same table without row lineage takes the writes without the columns.
    */
   @ParameterizedTest
   @ValueSource(booleans = {true, false})
-  void testUpdatesAsDeletesAndInsertsRefusedWithFormatMetaColumns(boolean rowLineageEnabled) throws Exception {
+  void testUpdatesAsDeletesAndInsertsKeepRowIds(boolean rowLineageEnabled) throws Exception {
     initTable(HoodieTableType.MERGE_ON_READ, HoodieTableVersion.current(), rowLineageEnabled);
     HoodieWriteConfig config = HoodieWriteConfig.newBuilder().withProperties(buildConfig(HoodieTableVersion.current()).getProps())
         .withProps(Collections.singletonMap(KeyGeneratorOptions.RECORDKEY_FIELD_NAME.key(), "_row_key"))
         .withWriteUpdatesAsDeletesAndInserts(true).build();
     HoodieJavaWriteClient client = getHoodieWriteClient(config);
     List<HoodieRecord> inserts = dataGen.generateInsertsForPartition("001", 10, PARTITION);
-    if (rowLineageEnabled) {
-      String instantTime = WriteClientTestUtils.createNewInstantTime();
-      WriteClientTestUtils.startCommitWithTime(client, instantTime);
-      Exception exception = assertThrows(Exception.class, () -> client.upsert(inserts, instantTime));
-      assertTrue(exceptionChainContains(exception, HoodieWriteConfig.WRITE_UPDATES_AS_DELETES_AND_INSERTS.key()
-          + " does not support a table format that declares format meta columns"), () -> "Unexpected failure: " + exception);
-    } else {
-      write(client, inserts, true);
+    write(client, inserts, true);
+    HoodieBaseFile baseFile1 = getOnlyLatestBaseFile();
+    assertEquals(rowLineageEnabled, hasRowLineageColumns(storageConf, baseFile1));
+    if (!rowLineageEnabled) {
       write(client, dataGen.generateUpdates("002", inserts.subList(0, 3)), true);
       // The updates are positional deletes in the log of the file group of the inserts plus inserts into a new one
       List<FileSlice> fileSlices = getLatestFileSlices();
       assertEquals(2, fileSlices.size());
       assertEquals(1, fileSlices.stream().filter(fileSlice -> fileSlice.getLogFiles().findAny().isPresent()).count());
+      for (FileSlice fileSlice : fileSlices) {
+        assertFalse(hasRowLineageColumns(storageConf, fileSlice.getBaseFile().get()));
+      }
+      return;
     }
+    Map<String, Pair<Long, Long>> rowLineage1 = deriveRowLineage(storageConf, basePath, baseFile1);
+    assertEquals(Collections.singleton(NO_ROW_LINEAGE), new HashSet<>(readStoredRowLineage(storageConf, baseFile1).values()));
+
+    // The replaced rows derive their row IDs from their positions in the first base file
+    List<HoodieRecord> updates2 = Arrays.asList(inserts.get(1), inserts.get(4), inserts.get(8));
+    write(client, dataGen.generateUpdates("002", updates2), true);
+    HoodieBaseFile baseFile2 = getOnlyNewBaseFile(Collections.singleton(baseFile1.getFileId()));
+    Map<String, Pair<Long, Long>> expectedStored2 = new LinkedHashMap<>();
+    keys(updates2).forEach(key -> expectedStored2.put(key, storedOnUpdate(rowLineage1.get(key))));
+    assertEquals(expectedStored2, new HashMap<>(readStoredRowLineage(storageConf, baseFile2)));
+    Map<String, Pair<Long, Long>> rowLineage2 = deriveRowLineage(storageConf, basePath, baseFile2);
+    assertUpdatedRowLineage(basePath, baseFile2, rowLineage2, keys(updates2), rowLineage1);
+
+    // One replaced row stores its row ID in the second base file and the other derives it in the first one
+    List<HoodieRecord> updates3 = Arrays.asList(inserts.get(4), inserts.get(6));
+    write(client, dataGen.generateUpdates("003", updates3), true);
+    HoodieBaseFile baseFile3 = getOnlyNewBaseFile(new HashSet<>(Arrays.asList(baseFile1.getFileId(), baseFile2.getFileId())));
+    Map<String, Pair<Long, Long>> rowLineageBefore3 = new HashMap<>(rowLineage1);
+    rowLineageBefore3.putAll(rowLineage2);
+    Map<String, Pair<Long, Long>> expectedStored3 = new LinkedHashMap<>();
+    keys(updates3).forEach(key -> expectedStored3.put(key, storedOnUpdate(rowLineageBefore3.get(key))));
+    assertEquals(expectedStored3, new HashMap<>(readStoredRowLineage(storageConf, baseFile3)));
+    Map<String, Pair<Long, Long>> rowLineage3 = deriveRowLineage(storageConf, basePath, baseFile3);
+    assertUpdatedRowLineage(basePath, baseFile3, rowLineage3, keys(updates3), rowLineageBefore3);
+
+    // Compaction drops the replaced rows of the first two file groups and carries the others over
+    compact(client);
+    Map<String, Long> rowIds = new HashMap<>();
+    for (FileSlice fileSlice : getLatestFileSlices()) {
+      assertFalse(fileSlice.getLogFiles().findAny().isPresent());
+      deriveRowLineage(storageConf, basePath, fileSlice.getBaseFile().get())
+          .forEach((key, rowLineage) -> assertNull(rowIds.put(key, rowLineage.getLeft()), () -> "Duplicate record " + key));
+    }
+    // Every row keeps the row ID it got when it was inserted
+    Map<String, Long> insertedRowIds = new HashMap<>();
+    rowLineage1.forEach((key, rowLineage) -> insertedRowIds.put(key, rowLineage.getLeft()));
+    assertEquals(insertedRowIds, rowIds);
+  }
+
+  private HoodieBaseFile getOnlyNewBaseFile(Set<String> existingFileIds) throws IOException {
+    List<HoodieBaseFile> newBaseFiles = getLatestFileSlices().stream()
+        .filter(fileSlice -> !existingFileIds.contains(fileSlice.getFileId()))
+        .map(fileSlice -> fileSlice.getBaseFile().get()).collect(Collectors.toList());
+    assertEquals(1, newBaseFiles.size(), "The updated rows are expected in one new file group");
+    return newBaseFiles.get(0);
   }
 
   private void write(HoodieJavaWriteClient client, List<HoodieRecord> records, boolean upsert) {

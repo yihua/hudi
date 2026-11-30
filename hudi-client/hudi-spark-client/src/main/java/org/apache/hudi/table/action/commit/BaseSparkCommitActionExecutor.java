@@ -477,7 +477,7 @@ public abstract class BaseSparkCommitActionExecutor<T> extends
       return Collections.emptyIterator();
     }
     return new SparkLazyInsertIterable<>(recordItr, true, config, instantTime, table, idPfx,
-        taskContextSupplier, new CreateHandleFactory<>());
+        taskContextSupplier, readerContextFactory == null ? new CreateHandleFactory<>() : new CreateHandleFactory<>(readerContextFactory));
   }
 
   public Partitioner getUpsertPartitioner(WorkloadProfile profile) {
