@@ -47,13 +47,24 @@ trait SparkFileFormatInternalRecordContext extends BaseSparkInternalRecordContex
    * @return An [[InternalRow]].
    */
   override def convertAvroRecord(avroRecord: IndexedRecord): InternalRow = {
-    val schema = HoodieAvroSchemaCache.intern(avroRecord.getSchema)
-    val structType = HoodieInternalRowUtils.getCachedSchema(schema)
-    val deserializer = deserializerMap.getOrElseUpdate(schema, {
-      sparkAdapter.createAvroDeserializer(schema, structType)
-    })
+    // The records of a log block share one schema instance, so the deserializer of the last schema is reused
+    // without interning the schema for every record
+    val last = lastAvroDeserializer
+    val deserializer = if (last != null && (last._1 eq avroRecord.getSchema)) {
+      last._2
+    } else {
+      val schema = HoodieAvroSchemaCache.intern(avroRecord.getSchema)
+      val structType = HoodieInternalRowUtils.getCachedSchema(schema)
+      val created = deserializerMap.getOrElseUpdate(schema, {
+        sparkAdapter.createAvroDeserializer(schema, structType)
+      })
+      lastAvroDeserializer = (avroRecord.getSchema, created)
+      created
+    }
     deserializer.deserialize(avroRecord).get.asInstanceOf[InternalRow]
   }
+
+  @transient @volatile private var lastAvroDeserializer: (org.apache.avro.Schema, HoodieAvroDeserializer) = _
 
   override def convertToAvroRecord(record: InternalRow, schema: HoodieSchema): GenericRecord = {
     val structType = HoodieInternalRowUtils.getCachedSchema(schema)

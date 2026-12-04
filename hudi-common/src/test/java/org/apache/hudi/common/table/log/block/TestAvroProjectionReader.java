@@ -162,16 +162,38 @@ class TestAvroProjectionReader {
         }
       }
     }
-    // A reader field the writer does not have is null when unread, and fails the plan when read
+    // A nullable reader field the writer does not have, without default, is null
     Schema withNewField = new Schema.Parser().parse(Schema.createRecord("row", null, null, false, Arrays.asList(
         new Schema.Field("c_long", Schema.createUnion(Schema.create(Schema.Type.NULL), Schema.create(Schema.Type.LONG)), null, null),
         new Schema.Field("c_new", Schema.createUnion(Schema.create(Schema.Type.NULL), Schema.create(Schema.Type.STRING)), null, null)))
         .toString());
-    assertFalse(AvroProjectionReader.create(WRITER_SCHEMA, withNewField).isPresent());
-    AvroProjectionReader reader = AvroProjectionReader.create(WRITER_SCHEMA, withNewField, GenericData.get(), Collections.singleton("c_new")).get();
-    IndexedRecord actual = reader.read(DecoderFactory.get().binaryDecoder(encoded.get(0), null));
-    assertEquals(records.get(0).get("c_long"), actual.get(0));
-    assertEquals(null, actual.get(1));
+    for (Set<String> unreadNew : Arrays.asList(Collections.<String>emptySet(), Collections.singleton("c_new"))) {
+      AvroProjectionReader reader = AvroProjectionReader.create(WRITER_SCHEMA, withNewField, GenericData.get(), unreadNew).get();
+      IndexedRecord actual = reader.read(DecoderFactory.get().binaryDecoder(encoded.get(0), null));
+      assertEquals(records.get(0).get("c_long"), actual.get(0));
+      assertEquals(null, actual.get(1));
+    }
+  }
+
+  /**
+   * A reader field the writer does not have, like the row index column a positional merge adds to the reader schema,
+   * takes its default as in Avro's resolving reader, also when the reader keeps every writer field.
+   */
+  @Test
+  void testReaderOnlyFieldsTakeTheirDefault() throws IOException {
+    List<byte[]> encoded = encode(WRITER_SCHEMA, randomRecords(50), false);
+    List<String> allFields = WRITER_SCHEMA.getFields().stream().map(Schema.Field::name).collect(Collectors.toList());
+    for (List<String> kept : Arrays.asList(Arrays.asList("c_string", "c_long", "key"), allFields)) {
+      List<Schema.Field> fields = project(WRITER_SCHEMA, "row", kept.toArray(new String[0])).getFields().stream()
+          .map(field -> new Schema.Field(field.name(), field.schema(), field.doc(), field.defaultVal()))
+          .collect(Collectors.toList());
+      fields.add(new Schema.Field("_tmp_row_index", Schema.create(Schema.Type.LONG), "", -1L));
+      fields.add(new Schema.Field("added_null", Schema.createUnion(Schema.create(Schema.Type.NULL), Schema.create(Schema.Type.INT)), "",
+          Schema.Field.NULL_DEFAULT_VALUE));
+      Schema readerSchema = new Schema.Parser().parse(Schema.createRecord("row", null, null, false, fields).toString());
+      assertTrue(AvroProjectionReader.create(WRITER_SCHEMA, readerSchema).isPresent(), "kept " + kept.size());
+      assertReadsLikeAvro(WRITER_SCHEMA, readerSchema, GenericData.get(), encoded);
+    }
   }
 
   @Test
@@ -326,9 +348,12 @@ class TestAvroProjectionReader {
   void testSchemaResolutionKeepsTheResolvingReader() {
     // Every field kept: nothing to skip
     assertFalse(AvroProjectionReader.create(WRITER_SCHEMA, WRITER_SCHEMA).isPresent());
-    // A reader field the writer lacks takes its default
+    // A reader field the writer lacks, with a default that is not shared across records
     assertFalse(AvroProjectionReader.create(WRITER_SCHEMA, parseRow("{\"name\": \"key\", \"type\": \"string\"}, "
-        + "{\"name\": \"added\", \"type\": [\"null\", \"long\"], \"default\": null}")).isPresent());
+        + "{\"name\": \"added\", \"type\": \"string\", \"default\": \"x\"}")).isPresent());
+    // or without default and not nullable
+    assertFalse(AvroProjectionReader.create(WRITER_SCHEMA, parseRow("{\"name\": \"key\", \"type\": \"string\"}, "
+        + "{\"name\": \"added\", \"type\": \"long\"}")).isPresent());
     // A promoted field: int read as long
     assertFalse(AvroProjectionReader.create(WRITER_SCHEMA, parseRow("{\"name\": \"c_int\", \"type\": \"long\"}")).isPresent());
     // A field renamed through an alias, and a kept field whose alias names another writer field

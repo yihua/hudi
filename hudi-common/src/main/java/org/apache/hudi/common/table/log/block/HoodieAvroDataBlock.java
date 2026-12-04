@@ -213,14 +213,21 @@ public class HoodieAvroDataBlock extends HoodieDataBlock {
       // and for tables having no logical ts column.
       HoodieSchema repairedWriterSchema = enableLogicalTimestampFieldRepair
           ? HoodieSchemaRepair.repairLogicalTypes(writerSchema, readerSchema) : writerSchema;
-      if (recordNeedsRewriteForExtendedAvroTypePromotion(repairedWriterSchema.toAvroSchema(), readerSchema.toAvroSchema())) {
+      // The projection plan reads each kept field with the writer's own field schema, so it needs no promotion. It
+      // also fills the reader fields the writer does not have, such as the row index column of a positional merge,
+      // which would otherwise send the block through a full-width decode and a rewrite of every record.
+      Option<AvroProjectionReader> plan = AvroProjectionReader.create(repairedWriterSchema.toAvroSchema(), readerSchema.toAvroSchema(),
+          GenericData.get(), unreadFields);
+      if (plan.isPresent()) {
+        this.reader = null;
+        this.projectionReader = plan;
+      } else if (recordNeedsRewriteForExtendedAvroTypePromotion(repairedWriterSchema.toAvroSchema(), readerSchema.toAvroSchema())) {
         this.reader = new GenericDatumReader<>(repairedWriterSchema.toAvroSchema(), repairedWriterSchema.toAvroSchema());
         this.promotedSchema = Option.of(readerSchema);
         this.projectionReader = Option.empty();
       } else {
         this.reader = new GenericDatumReader<>(repairedWriterSchema.toAvroSchema(), readerSchema.toAvroSchema());
-        this.projectionReader = AvroProjectionReader.create(repairedWriterSchema.toAvroSchema(), readerSchema.toAvroSchema(),
-            GenericData.get(), unreadFields);
+        this.projectionReader = Option.empty();
       }
       // Bench diagnostic: one line per JVM for each kind of decode
       int kind = (projectionReader.isPresent() ? 1 : 0) + (unreadFields.isEmpty() ? 0 : 2);

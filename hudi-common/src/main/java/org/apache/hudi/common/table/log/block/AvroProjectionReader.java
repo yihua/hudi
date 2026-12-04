@@ -36,6 +36,7 @@ import java.io.IOException;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
@@ -70,11 +71,18 @@ final class AvroProjectionReader {
   // Reader position of each writer field, or -1 for a field the reader drops
   private final int[] readerPositions;
 
-  private AvroProjectionReader(GenericData data, Schema readerSchema, FieldReader[] writerFields, int[] readerPositions) {
+  // Reader positions and values of the reader fields the writer does not have, other than null ones
+  private final int[] constantPositions;
+  private final Object[] constantValues;
+
+  private AvroProjectionReader(GenericData data, Schema readerSchema, FieldReader[] writerFields, int[] readerPositions,
+                               int[] constantPositions, Object[] constantValues) {
     this.data = data;
     this.readerSchema = readerSchema;
     this.writerFields = writerFields;
     this.readerPositions = readerPositions;
+    this.constantPositions = constantPositions;
+    this.constantValues = constantValues;
   }
 
   static Option<AvroProjectionReader> create(Schema writerSchema, Schema readerSchema) {
@@ -99,17 +107,34 @@ final class AvroProjectionReader {
       return Option.empty();
     }
     Set<String> unread = new HashSet<>();
+    List<Integer> constantPositions = new ArrayList<>();
+    List<Object> constantValues = new ArrayList<>();
+    int readWriterFields = 0;
     for (Schema.Field readerField : readerSchema.getFields()) {
       if (unreadFields.contains(readerField.name()) && readerField.aliases().isEmpty() && isNullable(readerField.schema())) {
         unread.add(readerField.name());
         continue;
       }
       Schema.Field writerField = writerSchema.getField(readerField.name());
+      if (writerField == null && readerField.aliases().isEmpty()) {
+        // A reader field the writer does not have, such as a synthetic column the reader adds, takes its default
+        Option<Object> value = constantDefault(readerField, data);
+        if (!value.isPresent()) {
+          return Option.empty();
+        }
+        if (value.get() != NULL_VALUE) {
+          constantPositions.add(readerField.pos());
+          constantValues.add(value.get());
+        }
+        unread.add(readerField.name());
+        continue;
+      }
       if (writerField == null || !readerField.aliases().isEmpty() || !writerField.schema().equals(readerField.schema())) {
         return Option.empty();
       }
+      readWriterFields++;
     }
-    if (unread.isEmpty() && readerSchema.getFields().size() >= writerSchema.getFields().size()) {
+    if (unread.isEmpty() && readWriterFields >= writerSchema.getFields().size()) {
       return Option.empty();
     }
     List<Schema.Field> fields = writerSchema.getFields();
@@ -133,7 +158,27 @@ final class AvroProjectionReader {
         readerPositions[i] = readerField.pos();
       }
     }
-    return Option.of(new AvroProjectionReader(data, readerSchema, writerFields, readerPositions));
+    return Option.of(new AvroProjectionReader(data, readerSchema, writerFields, readerPositions,
+        constantPositions.stream().mapToInt(Integer::intValue).toArray(), constantValues.toArray()));
+  }
+
+  private static final Object NULL_VALUE = new Object();
+
+  /**
+   * The value of a reader field the writer does not have, as Avro's schema resolution gives it, when that value is
+   * immutable and so shared across records: the default of a field with a null, boolean or numeric default, or null
+   * for a nullable field without default. Empty otherwise.
+   */
+  private static Option<Object> constantDefault(Schema.Field field, GenericData data) {
+    if (!field.hasDefaultValue()) {
+      return isNullable(field.schema()) ? Option.of(NULL_VALUE) : Option.empty();
+    }
+    Object value = data.getDefaultValue(field);
+    if (value == null) {
+      return Option.of(NULL_VALUE);
+    }
+    return value instanceof Boolean || value instanceof Integer || value instanceof Long || value instanceof Float || value instanceof Double
+        ? Option.of(value) : Option.empty();
   }
 
   IndexedRecord read(Decoder decoder) throws IOException {
@@ -150,6 +195,9 @@ final class AvroProjectionReader {
 
   private IndexedRecord readFields(Decoder decoder) throws IOException {
     IndexedRecord record = (IndexedRecord) data.newRecord(null, readerSchema);
+    for (int i = 0; i < constantPositions.length; i++) {
+      record.put(constantPositions[i], constantValues[i]);
+    }
     for (int i = 0; i < writerFields.length; i++) {
       Object value = writerFields[i].read(decoder);
       if (readerPositions[i] >= 0) {
