@@ -43,6 +43,8 @@ import io.trino.plugin.hudi.reader.HudiTrinoRowReaderContext;
 import io.trino.plugin.hudi.reader.TrinoRow;
 import io.trino.plugin.hudi.util.ParquetReadConversions;
 import io.trino.plugin.hudi.util.ParquetReadConversions.ReadConversion;
+import io.trino.plugin.hudi.storage.HudiTrinoStorage;
+import io.trino.plugin.hudi.storage.TrinoStorageConfiguration;
 import io.trino.plugin.hudi.util.PrefilledColumnValues;
 import io.trino.plugin.hudi.util.TrinoTypeMapper;
 import io.trino.spi.TrinoException;
@@ -67,9 +69,10 @@ import org.apache.hudi.common.engine.HoodieReaderContext;
 import org.apache.hudi.common.model.FileSlice;
 import org.apache.hudi.common.schema.HoodieSchema;
 import org.apache.hudi.common.table.HoodieTableConfig;
-import org.apache.hudi.common.table.HoodieTableMetaClient;
+import org.apache.hudi.common.table.read.TableState;
 import org.apache.hudi.common.table.read.HoodieFileGroupReader;
 import org.apache.hudi.common.util.collection.Pair;
+import org.apache.hudi.storage.HoodieStorage;
 import org.apache.hudi.storage.StoragePath;
 import org.apache.parquet.column.ColumnDescriptor;
 import org.apache.parquet.io.MessageColumnIO;
@@ -116,10 +119,8 @@ import static io.trino.plugin.hudi.HudiSessionProperties.shouldUseParquetColumnN
 import static io.trino.plugin.hudi.HudiSessionProperties.useParquetBloomFilter;
 import static io.trino.plugin.hudi.HudiUtil.appendMissingMergeRequiredColumns;
 import static io.trino.plugin.hudi.HudiUtil.appendMissingSchemaColumns;
-import static io.trino.plugin.hudi.HudiUtil.buildTableMetaClient;
 import static io.trino.plugin.hudi.HudiUtil.constructSchema;
 import static io.trino.plugin.hudi.HudiUtil.convertToFileSlice;
-import static io.trino.plugin.hudi.HudiUtil.getLatestTableSchema;
 import static io.trino.plugin.hudi.HudiUtil.prependHudiMetaAndMergeRequiredColumns;
 import static io.trino.plugin.hudi.HudiUtil.resolveMergeModeAndStrategyId;
 import static io.trino.plugin.hudi.HudiUtil.usesNonProjectionCompatibleMerger;
@@ -231,13 +232,10 @@ public class HudiPageSourceProvider
                     + hudiSplit.getLogFiles().getFirst().getPath());
         }
 
-        // TODO: Move this into HudiTableHandle
-        HoodieTableMetaClient metaClient = buildTableMetaClient(
-                fileSystemFactory.create(session), hudiTableHandle.getSchemaTableName().toString(), hudiTableHandle.getBasePath());
-        HoodieSchema dataSchema =
-                Optional.ofNullable(hudiTableHandle.getTableSchema())
-                        .orElseGet(() -> getLatestTableSchema(metaClient, hudiTableHandle.getTableName()));
-        TypedProperties readerProps = buildReaderProperties(session, metaClient);
+        TableState tableState = hudiTableHandle.getTableState();
+        HoodieTableConfig tableConfig = tableState.getTableConfig();
+        HoodieSchema dataSchema = requireNonNull(hudiTableHandle.getTableSchema(), "table schema is not set on the table handle");
+        TypedProperties readerProps = buildReaderProperties(session, tableConfig);
         // Handles synthesized from schema fields must be typed the way the planner typed the projection
         Optional<TrinoTypeMapper> schemaTypeMapper = isSchemaColumnTypesEnabled(session) ? Optional.of(typeMapper) : Optional.empty();
 
@@ -246,7 +244,7 @@ public class HudiPageSourceProvider
         // Expand the read projection to the full schema up front so the base page source carries every
         // merge column; the log page sources resolve their columns from the same expanded handles.
         List<HiveColumnHandle> readColumnHandles;
-        if (requiresFullSchemaRead(metaClient.getTableConfig(), readerProps)) {
+        if (requiresFullSchemaRead(tableConfig, readerProps)) {
             log.debug("Expanding the read projection of %s to the full table schema: the resolved record merger is not projection compatible",
                     hudiTableHandle.getSchemaTableName());
             readColumnHandles = appendMissingSchemaColumns(dataSchema, hudiMetaAndDataColumnHandles, schemaTypeMapper);
@@ -255,7 +253,7 @@ public class HudiPageSourceProvider
             // The metastore may lack merge-required columns the table schema carries (e.g. hive sync with
             // omit_metadata_fields=true drops _hoodie_operation); recover them from the already-resolved
             // schema so the base read is not starved of them.
-            readColumnHandles = appendMissingMergeRequiredColumns(dataSchema, hudiMetaAndDataColumnHandles, metaClient.getTableConfig(), readerProps, schemaTypeMapper);
+            readColumnHandles = appendMissingMergeRequiredColumns(dataSchema, hudiMetaAndDataColumnHandles, tableConfig, readerProps, schemaTypeMapper);
         }
 
         ConnectorPageSource dataPageSource =
@@ -277,25 +275,26 @@ public class HudiPageSourceProvider
                         timeZone,
                         DynamicFilter.EMPTY,
                         false);
+        HudiTrinoStorage storage = new HudiTrinoStorage(fileSystem, new TrinoStorageConfiguration());
         Schema requestedSchema = constructSchema(dataSchema.toAvroSchema(), readColumnHandles.stream().map(HiveColumnHandle::getName).toList());
         FileSlice fileSlice = convertToFileSlice(hudiSplit, hudiTableHandle.getBasePath());
         // The merge mode is resolved only with schema column types on, so the path with them off is unchanged
-        if (schemaTypeMapper.isPresent() && usesTrinoRows(metaClient.getTableConfig())) {
+        if (schemaTypeMapper.isPresent() && usesTrinoRows(tableConfig)) {
             HudiTrinoRowReaderContext readerContext = new HudiTrinoRowReaderContext(
-                    metaClient.getStorageConf(),
-                    metaClient.getTableConfig(),
+                    storage.getConf(),
+                    tableConfig,
                     dataPageSource,
                     readColumnHandles,
                     logPageSourceFactory,
                     readerProps,
                     typeMapper);
             HoodieFileGroupReader<TrinoRow> fileGroupReader = buildFileGroupReader(
-                    readerContext, metaClient, fileSlice, dataSchema, requestedSchema, hudiTableHandle.getLatestCommitTime(), readerProps, start, length);
+                    readerContext, tableState, storage, fileSlice, dataSchema, requestedSchema, hudiTableHandle.getLatestCommitTime(), readerProps, start, length);
             return HudiPageSource.forTrinoRows(dataPageSource, fileGroupReader, hiveColumnHandles, prefilledColumnValues);
         }
         HudiTrinoReaderContext readerContext = new HudiTrinoReaderContext(
-                metaClient.getStorageConf(),
-                metaClient.getTableConfig(),
+                storage.getConf(),
+                tableConfig,
                 dataPageSource,
                 readColumnHandles,
                 prefilledColumnValues,
@@ -303,7 +302,7 @@ public class HudiPageSourceProvider
                 readerProps,
                 schemaTypeMapper);
         HoodieFileGroupReader<IndexedRecord> fileGroupReader = buildFileGroupReader(
-                readerContext, metaClient, fileSlice, dataSchema, requestedSchema, hudiTableHandle.getLatestCommitTime(), readerProps, start, length);
+                readerContext, tableState, storage, fileSlice, dataSchema, requestedSchema, hudiTableHandle.getLatestCommitTime(), readerProps, start, length);
         return HudiPageSource.forAvroRecords(
                 dataPageSource,
                 fileGroupReader,
@@ -341,7 +340,8 @@ public class HudiPageSourceProvider
 
     private static <T> HoodieFileGroupReader<T> buildFileGroupReader(
             HoodieReaderContext<T> readerContext,
-            HoodieTableMetaClient metaClient,
+            TableState tableState,
+            HoodieStorage storage,
             FileSlice fileSlice,
             HoodieSchema dataSchema,
             Schema requestedSchema,
@@ -352,7 +352,8 @@ public class HudiPageSourceProvider
     {
         return HoodieFileGroupReader.<T>builder()
                 .withReaderContext(readerContext)
-                .withHoodieTableMetaClient(metaClient)
+                .withTableState(tableState)
+                .withStorage(storage)
                 .withBaseFileOption(fileSlice.getBaseFile())
                 .withLogFiles(fileSlice.getLogFiles())
                 .withPartitionPath(fileSlice.getPartitionPath())
@@ -416,10 +417,10 @@ public class HudiPageSourceProvider
      * The merger impl classes are a read/write config and are not persisted in {@code hoodie.properties}, so they
      * must be supplied here for {@link HudiTrinoReaderContext#getRecordMerger} to resolve a CUSTOM record merger.
      */
-    private static TypedProperties buildReaderProperties(ConnectorSession session, HoodieTableMetaClient metaClient)
+    private static TypedProperties buildReaderProperties(ConnectorSession session, HoodieTableConfig tableConfig)
     {
         TypedProperties props = new TypedProperties();
-        TypedProperties.putAll(props, metaClient.getTableConfig().getProps());
+        TypedProperties.putAll(props, tableConfig.getProps());
         List<String> recordMergerImpls = getRecordMergerImpls(session);
         if (!recordMergerImpls.isEmpty()) {
             props.setProperty(RECORD_MERGE_IMPL_CLASSES_WRITE_CONFIG_KEY, String.join(",", recordMergerImpls));

@@ -172,8 +172,8 @@ public class HudiMetadata
         HoodieTableType hoodieTableType = HudiTableTypeUtils.fromInputFormat(inputFormat);
         Lazy<HoodieTableMetaClient> lazyMetaClient = Lazy.lazily(() -> buildTableMetaClient(fileSystem, tableName.toString(), basePath));
         boolean schemaColumnTypes = isSchemaColumnTypesEnabled(session);
-        // Carried in the handle (tableSchemaStr) so workers merge with the same schema the planner typed columns from
-        Optional<Lazy<HoodieSchema>> hudiTableSchema = isResolveColumnNameCasingEnabled(session) || schemaColumnTypes ?
+        // Workers merging log files read the schema from the handle, the same schema the planner typed columns from
+        Optional<Lazy<HoodieSchema>> hudiTableSchema = hoodieTableType == HoodieTableType.MERGE_ON_READ || isResolveColumnNameCasingEnabled(session) || schemaColumnTypes ?
                 Optional.of(Lazy.lazily(() -> getLatestTableSchema(lazyMetaClient.get(), tableName.getTableName()))) : Optional.empty();
         Lazy<List<HiveColumnHandle>> lazyMergeRequiredColumns = Lazy.lazily(() -> {
             List<HiveColumnHandle> mergeRequiredColumns = getMergeRequiredColumnHandles(table, typeManager, lazyMetaClient, getRecordMergerImpls(session), NANOSECONDS);
