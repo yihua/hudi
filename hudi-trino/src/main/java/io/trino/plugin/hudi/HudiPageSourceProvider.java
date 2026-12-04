@@ -814,6 +814,11 @@ public class HudiPageSourceProvider
         if (!recordMergerImpls.isEmpty()) {
             props.setProperty(RECORD_MERGE_IMPL_CLASSES_WRITE_CONFIG_KEY, String.join(",", recordMergerImpls));
         }
+        // Bench only: the log read-ahead window from the JVM system property, set through jvm.config
+        String readAheadBytes = System.getProperty("hoodie.read.log.readahead.bytes");
+        if (readAheadBytes != null) {
+            props.setProperty("hoodie.read.log.readahead.bytes", readAheadBytes);
+        }
         return props;
     }
 
