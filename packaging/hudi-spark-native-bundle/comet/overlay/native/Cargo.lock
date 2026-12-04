@@ -3994,7 +3994,7 @@ checksum = "6dbf3de79e51f3d586ab4cb9d5c3e2c14aa28ed23d180cf89b4df0454a69cc87"
 [[package]]
 name = "hudi"
 version = "0.7.0-dev"
-source = "git+https://github.com/apache/hudi-rs.git?rev=425c5fbf8545bb657dbf08034e4f7850670c7d52#425c5fbf8545bb657dbf08034e4f7850670c7d52"
+source = "git+https://github.com/yihua/hudi-rs.git?rev=6d3eda0f8b438cfa119aa4aba57461ad245c9fb4#6d3eda0f8b438cfa119aa4aba57461ad245c9fb4"
 dependencies = [
  "hudi-core",
  "hudi-datafusion",
@@ -4003,7 +4003,7 @@ dependencies = [
 [[package]]
 name = "hudi-core"
 version = "0.7.0-dev"
-source = "git+https://github.com/apache/hudi-rs.git?rev=425c5fbf8545bb657dbf08034e4f7850670c7d52#425c5fbf8545bb657dbf08034e4f7850670c7d52"
+source = "git+https://github.com/yihua/hudi-rs.git?rev=6d3eda0f8b438cfa119aa4aba57461ad245c9fb4#6d3eda0f8b438cfa119aa4aba57461ad245c9fb4"
 dependencies = [
  "apache-avro 0.21.0",
  "apache-avro-derive",
@@ -4068,7 +4068,7 @@ dependencies = [
 [[package]]
 name = "hudi-datafusion"
 version = "0.7.0-dev"
-source = "git+https://github.com/apache/hudi-rs.git?rev=425c5fbf8545bb657dbf08034e4f7850670c7d52#425c5fbf8545bb657dbf08034e4f7850670c7d52"
+source = "git+https://github.com/yihua/hudi-rs.git?rev=6d3eda0f8b438cfa119aa4aba57461ad245c9fb4#6d3eda0f8b438cfa119aa4aba57461ad245c9fb4"
 dependencies = [
  "arrow 59.3.0",
  "arrow-arith 59.3.0",
