@@ -183,6 +183,10 @@ public class HoodieAvroDataBlock extends HoodieDataBlock {
     return readerContext.projectLogBlockRecords(records, this.readerSchema);
   }
 
+  private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(HoodieAvroDataBlock.class);
+  // Bench diagnostic: whether each kind of decode (projection plan or not, unread fields or not) was logged
+  private static final java.util.concurrent.atomic.AtomicIntegerArray DECODE_KINDS_LOGGED = new java.util.concurrent.atomic.AtomicIntegerArray(4);
+
   private static class RecordIterator implements ClosableIterator<IndexedRecord> {
     private byte[] content;
     private final SizeAwareDataInputStream dis;
@@ -217,6 +221,13 @@ public class HoodieAvroDataBlock extends HoodieDataBlock {
         this.reader = new GenericDatumReader<>(repairedWriterSchema.toAvroSchema(), readerSchema.toAvroSchema());
         this.projectionReader = AvroProjectionReader.create(repairedWriterSchema.toAvroSchema(), readerSchema.toAvroSchema(),
             GenericData.get(), unreadFields);
+      }
+      // Bench diagnostic: one line per JVM for each kind of decode
+      int kind = (projectionReader.isPresent() ? 1 : 0) + (unreadFields.isEmpty() ? 0 : 2);
+      if (DECODE_KINDS_LOGGED.compareAndSet(kind, 0, 1)) {
+        LOG.info("Avro log block decode: projection plan {}, writer fields {}, reader fields {}, unread fields {}, promoted {}",
+            projectionReader.isPresent(), writerSchema.getFields().size(), readerSchema.getFields().size(), unreadFields,
+            promotedSchema.isPresent());
       }
     }
 
