@@ -23,6 +23,7 @@ import java.util.OptionalLong;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
+import java.util.concurrent.Future;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 
@@ -107,7 +108,11 @@ public class HudiAsyncPageSource
     @Override
     public long getMemoryUsage()
     {
-        return delegate == null ? 0 : delegate.getMemoryUsage();
+        if (delegate != null) {
+            return delegate.getMemoryUsage();
+        }
+        // An open that finished holds its memory before the first page is asked for; one that failed holds none
+        return open.state() == Future.State.SUCCESS ? open.resultNow().getMemoryUsage() : 0;
     }
 
     @Override

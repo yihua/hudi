@@ -76,7 +76,40 @@ class TestHudiAsyncPageSource
             }, executor);
             pageSource.isBlocked().get(10, TimeUnit.SECONDS);
             assertThat(pageSource.isFinished()).isFalse();
+            assertThat(pageSource.getMemoryUsage()).isZero();
             assertThatThrownBy(pageSource::getNextSourcePage).isSameAs(failure);
+            pageSource.close();
+        }
+        finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void testMemoryOfAFinishedOpenCountsBeforeTheFirstPage()
+            throws Exception
+    {
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            CountDownLatch release = new CountDownLatch(1);
+            HudiAsyncPageSource pageSource = new HudiAsyncPageSource(_ -> {
+                await(release);
+                return new FixedPageSource(List.of(new Page(1)), MemoryContext.NO_LIMIT)
+                {
+                    @Override
+                    public long getMemoryUsage()
+                    {
+                        return 1234;
+                    }
+                };
+            }, executor);
+            assertThat(pageSource.getMemoryUsage()).isZero();
+            release.countDown();
+            pageSource.isBlocked().get(10, TimeUnit.SECONDS);
+            // The open finished and no page was asked for yet
+            assertThat(pageSource.getMemoryUsage()).isEqualTo(1234);
+            assertThat(pageSource.getNextSourcePage().getPositionCount()).isEqualTo(1);
+            assertThat(pageSource.getMemoryUsage()).isEqualTo(1234);
             pageSource.close();
         }
         finally {
