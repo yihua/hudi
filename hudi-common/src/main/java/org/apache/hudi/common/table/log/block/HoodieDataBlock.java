@@ -194,17 +194,18 @@ public abstract class HoodieDataBlock extends HoodieLogBlock {
       return getEngineRecordIterator(readerContext);
     }
     try {
-      if (readBlockLazily && !getContent().isPresent()) {
-        inflate();
-      }
-      try {
-        return deserializeRecords(readerContext, getContent().get(), unreadFields);
-      } finally {
-        deflate();
-      }
+      return readRecordsFromBlockPayload(readerContext, unreadFields);
     } catch (IOException io) {
       throw new HoodieIOException("Unable to convert content bytes to records", io);
     }
+  }
+
+  /**
+   * Reads the records like {@link #readRecordsFromBlockPayload(HoodieReaderContext)}, leaving the reader fields named in
+   * {@code unreadFields} null where the block format skips them. The default reads every field.
+   */
+  protected <T> ClosableIterator<T> readRecordsFromBlockPayload(HoodieReaderContext<T> readerContext, Set<String> unreadFields) throws IOException {
+    return readRecordsFromBlockPayload(readerContext);
   }
 
   /**
@@ -379,14 +380,6 @@ public abstract class HoodieDataBlock extends HoodieLogBlock {
    * @throws IOException upon deserialization error.
    */
   protected abstract <T> ClosableIterator<T> deserializeRecords(HoodieReaderContext<T> readerContext, byte[] content) throws IOException;
-
-  /**
-   * Deserializes the content bytes like {@link #deserializeRecords(HoodieReaderContext, byte[])}, leaving the nullable
-   * reader fields named in {@code unreadFields} null when the format can skip them. The default reads every field.
-   */
-  protected <T> ClosableIterator<T> deserializeRecords(HoodieReaderContext<T> readerContext, byte[] content, Set<String> unreadFields) throws IOException {
-    return deserializeRecords(readerContext, content);
-  }
 
   public abstract HoodieLogBlockType getBlockType();
 

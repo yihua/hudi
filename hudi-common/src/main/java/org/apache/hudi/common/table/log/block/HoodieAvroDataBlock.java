@@ -174,7 +174,18 @@ public class HoodieAvroDataBlock extends HoodieDataBlock {
   }
 
   @Override
-  protected <T> ClosableIterator<T> deserializeRecords(HoodieReaderContext<T> readerContext, byte[] content, Set<String> unreadFields) throws IOException {
+  protected <T> ClosableIterator<T> readRecordsFromBlockPayload(HoodieReaderContext<T> readerContext, Set<String> unreadFields) throws IOException {
+    if (readBlockLazily && !getContent().isPresent()) {
+      inflate();
+    }
+    try {
+      return deserializeRecords(readerContext, getContent().get(), unreadFields);
+    } finally {
+      deflate();
+    }
+  }
+
+  private <T> ClosableIterator<T> deserializeRecords(HoodieReaderContext<T> readerContext, byte[] content, Set<String> unreadFields) throws IOException {
     checkState(this.readerSchema != null, "Reader's schema has to be non-null");
     RecordIterator iterator = RecordIterator.getInstance(this, content, readerContext.enableLogicalTimestampFieldRepair(), unreadFields);
     ClosableIterator<T> records = new CloseableMappingIterator<>(iterator, data -> readerContext.getRecordContext().convertAvroRecord(data));
