@@ -36,9 +36,12 @@ import java.io.IOException;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Reads records written in a writer schema as records of a reader schema that keeps a subset of the writer's fields,
@@ -78,21 +81,36 @@ final class AvroProjectionReader {
     return create(writerSchema, readerSchema, GenericData.get());
   }
 
+  static Option<AvroProjectionReader> create(Schema writerSchema, Schema readerSchema, GenericData data) {
+    return create(writerSchema, readerSchema, data, Collections.emptySet());
+  }
+
   /**
    * A reader of {@code readerSchema} records from {@code writerSchema} records in the {@code data} model, when the
    * reader schema is a strict subset of the writer's record fields, each with an identical field schema and no aliases,
    * and no dropped field has a recursive type; empty otherwise, when Avro's schema resolution must read the records.
+   *
+   * <p>The nullable reader fields named in {@code unreadFields} are not read: the writer's value is skipped like the
+   * value of a dropped field and the field is null in the records read. A reader field so named that is not nullable
+   * is read. With such a field the reader schema may have as many fields as the writer's.
    */
-  static Option<AvroProjectionReader> create(Schema writerSchema, Schema readerSchema, GenericData data) {
-    if (writerSchema.getType() != Schema.Type.RECORD || readerSchema.getType() != Schema.Type.RECORD
-        || readerSchema.getFields().size() >= writerSchema.getFields().size()) {
+  static Option<AvroProjectionReader> create(Schema writerSchema, Schema readerSchema, GenericData data, Set<String> unreadFields) {
+    if (writerSchema.getType() != Schema.Type.RECORD || readerSchema.getType() != Schema.Type.RECORD) {
       return Option.empty();
     }
+    Set<String> unread = new HashSet<>();
     for (Schema.Field readerField : readerSchema.getFields()) {
+      if (unreadFields.contains(readerField.name()) && readerField.aliases().isEmpty() && isNullable(readerField.schema())) {
+        unread.add(readerField.name());
+        continue;
+      }
       Schema.Field writerField = writerSchema.getField(readerField.name());
       if (writerField == null || !readerField.aliases().isEmpty() || !writerField.schema().equals(readerField.schema())) {
         return Option.empty();
       }
+    }
+    if (unread.isEmpty() && readerSchema.getFields().size() >= writerSchema.getFields().size()) {
+      return Option.empty();
     }
     List<Schema.Field> fields = writerSchema.getFields();
     FieldReader[] writerFields = new FieldReader[fields.size()];
@@ -104,7 +122,7 @@ final class AvroProjectionReader {
     boolean avroSkipsCollections = BEGIN_COLLECTION_ALLOCATION_SCOPE != null && data.isFastReaderEnabled();
     for (int i = 0; i < fields.size(); i++) {
       Schema.Field readerField = readerSchema.getField(fields.get(i).name());
-      if (readerField == null) {
+      if (readerField == null || unread.contains(readerField.name())) {
         writerFields[i] = skipper(fields.get(i).schema(), visiting, recordSkippers, avroSkipsCollections);
         if (writerFields[i] == null) {
           return Option.empty();
@@ -139,6 +157,11 @@ final class AvroProjectionReader {
       }
     }
     return record;
+  }
+
+  private static boolean isNullable(Schema schema) {
+    return schema.getType() == Schema.Type.NULL
+        || (schema.getType() == Schema.Type.UNION && schema.getTypes().stream().anyMatch(type -> type.getType() == Schema.Type.NULL));
   }
 
   private static MethodHandle scopeMethod(String name) {

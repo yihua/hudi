@@ -40,6 +40,7 @@ import org.apache.hudi.storage.HoodieStorage;
 import org.apache.hudi.storage.StorageConfiguration;
 
 import org.apache.avro.Schema;
+import org.apache.avro.generic.GenericData;
 import org.apache.avro.generic.GenericDatumReader;
 import org.apache.avro.generic.GenericDatumWriter;
 import org.apache.avro.generic.IndexedRecord;
@@ -66,6 +67,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
 import java.util.function.Supplier;
 import java.util.zip.DeflaterOutputStream;
 import java.util.zip.InflaterInputStream;
@@ -168,8 +170,13 @@ public class HoodieAvroDataBlock extends HoodieDataBlock {
 
   @Override
   protected <T> ClosableIterator<T> deserializeRecords(HoodieReaderContext<T> readerContext, byte[] content) throws IOException {
+    return deserializeRecords(readerContext, content, Collections.emptySet());
+  }
+
+  @Override
+  protected <T> ClosableIterator<T> deserializeRecords(HoodieReaderContext<T> readerContext, byte[] content, Set<String> unreadFields) throws IOException {
     checkState(this.readerSchema != null, "Reader's schema has to be non-null");
-    RecordIterator iterator = RecordIterator.getInstance(this, content, readerContext.enableLogicalTimestampFieldRepair());
+    RecordIterator iterator = RecordIterator.getInstance(this, content, readerContext.enableLogicalTimestampFieldRepair(), unreadFields);
     ClosableIterator<T> records = new CloseableMappingIterator<>(iterator, data -> readerContext.getRecordContext().convertAvroRecord(data));
     // Align records with the engine's projected read schema (e.g. Spark 4.1 PushVariantIntoScan).
     // No-op for engines/queries that don't need it. Parquet log blocks project natively in the reader.
@@ -185,7 +192,8 @@ public class HoodieAvroDataBlock extends HoodieDataBlock {
     private int totalRecords = 0;
     private int readRecords = 0;
 
-    private RecordIterator(HoodieSchema readerSchema, HoodieSchema writerSchema, byte[] content, boolean enableLogicalTimestampFieldRepair) throws IOException {
+    private RecordIterator(HoodieSchema readerSchema, HoodieSchema writerSchema, byte[] content, boolean enableLogicalTimestampFieldRepair,
+                           Set<String> unreadFields) throws IOException {
       this.content = content;
 
       this.dis = new SizeAwareDataInputStream(new DataInputStream(new ByteArrayInputStream(this.content)));
@@ -207,12 +215,18 @@ public class HoodieAvroDataBlock extends HoodieDataBlock {
         this.projectionReader = Option.empty();
       } else {
         this.reader = new GenericDatumReader<>(repairedWriterSchema.toAvroSchema(), readerSchema.toAvroSchema());
-        this.projectionReader = AvroProjectionReader.create(repairedWriterSchema.toAvroSchema(), readerSchema.toAvroSchema());
+        this.projectionReader = AvroProjectionReader.create(repairedWriterSchema.toAvroSchema(), readerSchema.toAvroSchema(),
+            GenericData.get(), unreadFields);
       }
     }
 
     public static RecordIterator getInstance(HoodieAvroDataBlock dataBlock, byte[] content, boolean enableLogicalTimestampFieldRepair) throws IOException {
-      return new RecordIterator(dataBlock.readerSchema, dataBlock.getSchemaFromHeader(), content, enableLogicalTimestampFieldRepair);
+      return getInstance(dataBlock, content, enableLogicalTimestampFieldRepair, Collections.emptySet());
+    }
+
+    public static RecordIterator getInstance(HoodieAvroDataBlock dataBlock, byte[] content, boolean enableLogicalTimestampFieldRepair,
+                                             Set<String> unreadFields) throws IOException {
+      return new RecordIterator(dataBlock.readerSchema, dataBlock.getSchemaFromHeader(), content, enableLogicalTimestampFieldRepair, unreadFields);
     }
 
     @Override

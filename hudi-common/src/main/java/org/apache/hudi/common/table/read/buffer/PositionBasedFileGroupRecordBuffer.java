@@ -23,7 +23,11 @@ import org.apache.hudi.common.config.RecordMergeMode;
 import org.apache.hudi.common.config.TypedProperties;
 import org.apache.hudi.common.engine.HoodieReaderContext;
 import org.apache.hudi.common.schema.HoodieSchema;
+import org.apache.hudi.common.model.HoodieOperation;
+import org.apache.hudi.common.model.HoodieRecord;
 import org.apache.hudi.common.schema.HoodieSchemaCache;
+import org.apache.hudi.common.schema.HoodieSchemaField;
+import org.apache.hudi.common.table.HoodieTableConfig;
 import org.apache.hudi.common.table.HoodieTableMetaClient;
 import org.apache.hudi.common.table.PartialUpdateMode;
 import org.apache.hudi.common.table.log.KeySpec;
@@ -50,6 +54,8 @@ import java.io.IOException;
 import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -74,8 +80,19 @@ public class PositionBasedFileGroupRecordBuffer<T> extends KeyBasedFileGroupReco
    * {@code HoodieFileGroupReader#getLogRecordsOnly}, which need those keys.
    */
   public static final String SKIP_DELETE_BLOCK_CONTENT = "hoodie.merge.record.positions.skip.delete.content";
+  /**
+   * Reader property: when every log block of a file slice carries record positions for the base file, decode the log
+   * records without the record key fields that the read neither returns nor merges on, under commit-time or
+   * event-time ordering. The records match base rows by position, so they carry no record key. Like
+   * {@link #SKIP_DELETE_BLOCK_CONTENT}, it is ignored when the reader emits deletes or reports updates to a callback.
+   */
+  public static final String SKIP_RECORD_KEY = "hoodie.merge.record.positions.skip.record.key";
   protected final String baseFileInstantTime;
   private final boolean skipDeleteBlockContent;
+  // The record key fields the log records can be decoded without, when every log block has record positions
+  private final Set<String> skippableKeyFields;
+  // The record key fields not decoded, once every log block to process is known to have record positions
+  private Set<String> unreadKeyFields = Collections.emptySet();
   // Delete blocks whose positions were taken from the header, read for their record keys on a fallback to key-based merging
   private final List<HoodieDeleteBlock> skippedDeleteBlocks = new ArrayList<>();
   private long nextRecordPosition = 0L;
@@ -96,6 +113,69 @@ public class PositionBasedFileGroupRecordBuffer<T> extends KeyBasedFileGroupReco
     this.skipDeleteBlockContent = recordMergeMode == RecordMergeMode.COMMIT_TIME_ORDERING
         && props.getBoolean(SKIP_DELETE_BLOCK_CONTENT, false)
         && !updateProcessor.readsDeleteKeys();
+    this.skippableKeyFields = props.getBoolean(SKIP_RECORD_KEY, false) && !updateProcessor.readsDeleteKeys()
+        ? keyFieldsNotRead() : Collections.emptySet();
+  }
+
+  /**
+   * The nullable top-level record key fields of the reader schema that the read does not return and the merge does
+   * not compare, or none when the merge may look at record keys.
+   */
+  private Set<String> keyFieldsNotRead() {
+    if ((recordMergeMode != RecordMergeMode.COMMIT_TIME_ORDERING && recordMergeMode != RecordMergeMode.EVENT_TIME_ORDERING)
+        || partialUpdateModeOpt.isPresent() || readerContext.getKeyFilterOpt().isPresent() || readerContext.getTableConfig() == null
+        || !readerContext.getSchemaHandler().getInternalSchema().isEmptySchema()) {
+      return Collections.emptySet();
+    }
+    HoodieTableConfig tableConfig = readerContext.getTableConfig();
+    List<String> keyFields = tableConfig.populateMetaFields()
+        ? Collections.singletonList(HoodieRecord.RECORD_KEY_METADATA_FIELD)
+        : tableConfig.getRecordKeyFields().map(Arrays::asList).orElse(Collections.emptyList());
+    HoodieSchema requestedSchema = readerContext.getSchemaHandler().getRequestedSchema();
+    Set<String> fields = new HashSet<>();
+    for (String keyField : keyFields) {
+      if (requestedSchema == null || requestedSchema.getField(keyField).isPresent() || orderingFieldNames.contains(keyField)
+          || keyField.equals(HoodieRecord.HOODIE_IS_DELETED_FIELD) || keyField.equals(HoodieRecord.OPERATION_METADATA_FIELD)
+          || deleteContext.getCustomDeleteMarkerKeyValue().map(marker -> marker.getLeft().equals(keyField)).orElse(false)) {
+        continue;
+      }
+      Option<HoodieSchemaField> field = readerSchema.getField(keyField);
+      if (field.isPresent() && field.get().isNullable()) {
+        fields.add(keyField);
+      }
+    }
+    return fields.isEmpty() ? Collections.emptySet() : Collections.unmodifiableSet(fields);
+  }
+
+  /**
+   * Decodes the log records without the record key fields not read when every data and delete block to process has
+   * record positions for the base file and no data block has partial updates, so the merge never falls back to
+   * record keys.
+   */
+  @Override
+  public void onLogBlocksToProcess(Collection<HoodieLogBlock> logBlocks) throws IOException {
+    if (skippableKeyFields.isEmpty() || !readerContext.getShouldMergeUseRecordPosition()) {
+      return;
+    }
+    for (HoodieLogBlock logBlock : logBlocks) {
+      switch (logBlock.getBlockType()) {
+        case AVRO_DATA_BLOCK:
+        case HFILE_DATA_BLOCK:
+        case PARQUET_DATA_BLOCK:
+          if (((HoodieDataBlock) logBlock).containsPartialUpdates() || extractRecordPositions(logBlock, baseFileInstantTime) == null) {
+            return;
+          }
+          break;
+        case DELETE_BLOCK:
+          if (extractRecordPositions(logBlock, baseFileInstantTime) == null) {
+            return;
+          }
+          break;
+        default:
+          break;
+      }
+    }
+    unreadKeyFields = skippableKeyFields;
   }
 
   /**
@@ -163,7 +243,10 @@ public class PositionBasedFileGroupRecordBuffer<T> extends KeyBasedFileGroupReco
 
     // TODO: Return an iterator that can generate sequence number with the record.
     //       Then we can hide this logic into data block.
-    try (ClosableIterator<T> recordIterator = dataBlock.getEngineRecordIterator(readerContext)) {
+    // A key filter compares record keys
+    Set<String> unreadFields = keySpecOpt.isPresent() ? Collections.emptySet() : unreadKeyFields;
+    try (ClosableIterator<T> recordIterator = unreadFields.isEmpty()
+        ? dataBlock.getEngineRecordIterator(readerContext) : dataBlock.getEngineRecordIterator(readerContext, unreadFields)) {
       int recordIndex = 0;
       while (recordIterator.hasNext()) {
         T nextRecord = recordIterator.next();
@@ -177,7 +260,10 @@ public class PositionBasedFileGroupRecordBuffer<T> extends KeyBasedFileGroupReco
         long recordPosition = recordPositions.get(recordIndex++);
         T transformedNextRecord = schemaTransformer.getLeft().apply(nextRecord);
         boolean isDelete = readerContext.getRecordContext().isDeleteRecord(transformedNextRecord, deleteContext);
-        BufferedRecord<T> bufferedRecord = BufferedRecords.fromEngineRecord(transformedNextRecord, schema, readerContext.getRecordContext(), orderingFieldNames, isDelete);
+        BufferedRecord<T> bufferedRecord = unreadFields.isEmpty()
+            ? BufferedRecords.fromEngineRecord(transformedNextRecord, schema, readerContext.getRecordContext(), orderingFieldNames, isDelete)
+            : BufferedRecords.fromEngineRecord(transformedNextRecord, null, schema, readerContext.getRecordContext(), orderingFieldNames,
+                isDelete ? HoodieOperation.DELETE : null);
         processNextDataRecord(bufferedRecord, recordPosition);
       }
       if (recordIndex != recordPositions.size()) {
@@ -191,6 +277,9 @@ public class PositionBasedFileGroupRecordBuffer<T> extends KeyBasedFileGroupReco
   }
 
   private void fallbackToKeyBasedBuffer() throws IOException {
+    if (!unreadKeyFields.isEmpty()) {
+      throw new IllegalStateException("Log records decoded without their record keys cannot fall back to key-based merging");
+    }
     readerContext.setShouldMergeUseRecordPosition(false);
     // Give the deletes taken from a header the record keys from the block content, newest block first, so they
     // fall back like the deletes read from the content

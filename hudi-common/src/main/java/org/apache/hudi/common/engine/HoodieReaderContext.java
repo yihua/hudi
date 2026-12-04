@@ -90,6 +90,7 @@ public abstract class HoodieReaderContext<T> {
   // For general predicate pushdown.
   @Getter
   protected final Option<Predicate> keyFilterOpt;
+  @Getter
   protected final HoodieTableConfig tableConfig;
   @Setter
   private String tablePath = null;

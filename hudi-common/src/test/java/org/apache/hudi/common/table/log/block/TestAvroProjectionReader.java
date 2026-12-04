@@ -45,9 +45,11 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -130,6 +132,46 @@ class TestAvroProjectionReader {
         assertReadsLikeAvro(WRITER_SCHEMA, readerSchema, data, blockEncoded);
       }
     }
+  }
+
+  /**
+   * A nullable reader field named as unread is skipped in the writer's records and left null, also when the reader
+   * keeps every writer field, while a non-nullable one is read; every other field reads as Avro's resolving reader
+   * reads it.
+   */
+  @Test
+  void testUnreadFieldsAreSkippedAndLeftNull() throws IOException {
+    List<GenericRecord> records = randomRecords(50);
+    List<byte[]> encoded = encode(WRITER_SCHEMA, records, false);
+    Schema fullReader = project(WRITER_SCHEMA, "row", WRITER_SCHEMA.getFields().stream().map(Schema.Field::name).toArray(String[]::new));
+    Schema narrowReader = project(WRITER_SCHEMA, "row", "c_string", "c_long", "key", "c_last");
+    Set<String> unread = new HashSet<>(Arrays.asList("c_string", "c_record", "c_map", "key", "not_in_reader"));
+    assertFalse(AvroProjectionReader.create(WRITER_SCHEMA, fullReader).isPresent(), "nothing dropped, nothing unread");
+    for (Schema readerSchema : Arrays.asList(fullReader, narrowReader)) {
+      AvroProjectionReader reader = AvroProjectionReader.create(WRITER_SCHEMA, readerSchema, GenericData.get(), unread).get();
+      GenericDatumReader<IndexedRecord> avroReader = new GenericDatumReader<>(WRITER_SCHEMA, readerSchema);
+      for (byte[] bytes : encoded) {
+        IndexedRecord expected = avroReader.read(null, DecoderFactory.get().binaryDecoder(bytes, null));
+        BinaryDecoder decoder = DecoderFactory.get().binaryDecoder(bytes, null);
+        IndexedRecord actual = reader.read(decoder);
+        assertTrue(decoder.isEnd(), "the whole record is consumed");
+        for (Schema.Field field : readerSchema.getFields()) {
+          // "key" is a non-nullable string, so it is read
+          Object expectedValue = unread.contains(field.name()) && !field.name().equals("key") ? null : expected.get(field.pos());
+          assertEquals(expectedValue, actual.get(field.pos()), field.name());
+        }
+      }
+    }
+    // A reader field the writer does not have is null when unread, and fails the plan when read
+    Schema withNewField = new Schema.Parser().parse(Schema.createRecord("row", null, null, false, Arrays.asList(
+        new Schema.Field("c_long", Schema.createUnion(Schema.create(Schema.Type.NULL), Schema.create(Schema.Type.LONG)), null, null),
+        new Schema.Field("c_new", Schema.createUnion(Schema.create(Schema.Type.NULL), Schema.create(Schema.Type.STRING)), null, null)))
+        .toString());
+    assertFalse(AvroProjectionReader.create(WRITER_SCHEMA, withNewField).isPresent());
+    AvroProjectionReader reader = AvroProjectionReader.create(WRITER_SCHEMA, withNewField, GenericData.get(), Collections.singleton("c_new")).get();
+    IndexedRecord actual = reader.read(DecoderFactory.get().binaryDecoder(encoded.get(0), null));
+    assertEquals(records.get(0).get("c_long"), actual.get(0));
+    assertEquals(null, actual.get(1));
   }
 
   @Test

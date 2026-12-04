@@ -477,6 +477,9 @@ public abstract class BaseHoodieLogRecordReader<T> {
    */
   private void processQueuedBlocksForInstant(Deque<HoodieLogBlock> logBlocks, int numLogFilesSeen,
                                              Option<KeySpec> keySpecOpt) throws Exception {
+    if (recordBuffer != null) {
+      recordBuffer.onLogBlocksToProcess(Collections.unmodifiableCollection(logBlocks));
+    }
     while (!logBlocks.isEmpty()) {
       log.debug("Number of remaining logblocks to merge {}", logBlocks.size());
       // poll the element at the bottom of the stack since that's the order it was inserted

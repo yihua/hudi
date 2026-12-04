@@ -99,6 +99,8 @@ public final class HoodieFileGroupReader<T> implements HoodieRecordReader<T> {
   private ClosableIterator<T> baseFileIterator;
   // Whether the log records are returned with the record keys of deletes, which a delete block header does not carry
   private boolean readsDeleteKeys = false;
+  // Whether the caller takes the buffered log records themselves
+  private boolean readsLogRecords = false;
   private final Option<UnaryOperator<T>> outputConverter;
   @Getter
   private final HoodieReadStats readStats;
@@ -283,6 +285,12 @@ public final class HoodieFileGroupReader<T> implements HoodieRecordReader<T> {
     if (readsDeleteKeys && props.getBoolean(PositionBasedFileGroupRecordBuffer.SKIP_DELETE_BLOCK_CONTENT, false)) {
       bufferProps = TypedProperties.copy(props);
       bufferProps.setProperty(PositionBasedFileGroupRecordBuffer.SKIP_DELETE_BLOCK_CONTENT, "false");
+    }
+    // Only engine records of a merged read leave the record keys of the log records unused
+    if (props.getBoolean(PositionBasedFileGroupRecordBuffer.SKIP_RECORD_KEY, false)
+        && (readsDeleteKeys || readsLogRecords || formatMetaColumnHandler != null || readerContext.getIteratorMode() != IteratorMode.ENGINE_RECORD)) {
+      bufferProps = TypedProperties.copy(bufferProps);
+      bufferProps.setProperty(PositionBasedFileGroupRecordBuffer.SKIP_RECORD_KEY, "false");
     }
     LogReadAheadStorage logReadAhead = startLogReadAhead();
     try {
@@ -692,6 +700,7 @@ public final class HoodieFileGroupReader<T> implements HoodieRecordReader<T> {
 
   public ClosableIterator<BufferedRecord<T>> getLogRecordsOnly() throws IOException {
     readsDeleteKeys = true;
+    readsLogRecords = true;
     initRecordIterators();
     return recordBuffer.getLogRecordIterator();
   }
@@ -712,6 +721,7 @@ public final class HoodieFileGroupReader<T> implements HoodieRecordReader<T> {
         "Log records are not returned for a reader that reuses the log records of another reader");
     ValidationUtils.checkArgument(!ConfigUtils.getStringWithAltKeys(props, HoodieReaderConfig.MERGE_TYPE, true)
         .equalsIgnoreCase(HoodieReaderConfig.REALTIME_SKIP_MERGE), "Log records are not returned when merging is skipped");
+    readsLogRecords = true;
     loadRecordBuffer();
     ValidationUtils.checkState(recordBuffer.getBufferType() != HoodieFileGroupRecordBuffer.BufferType.UNMERGED,
         "Log records are not returned when merging is skipped");

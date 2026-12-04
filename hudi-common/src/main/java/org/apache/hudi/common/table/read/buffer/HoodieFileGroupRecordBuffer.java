@@ -22,6 +22,7 @@ package org.apache.hudi.common.table.read.buffer;
 import org.apache.hudi.common.table.log.KeySpec;
 import org.apache.hudi.common.table.log.block.HoodieDataBlock;
 import org.apache.hudi.common.table.log.block.HoodieDeleteBlock;
+import org.apache.hudi.common.table.log.block.HoodieLogBlock;
 import org.apache.hudi.common.table.read.BatchSupport;
 import org.apache.hudi.common.table.read.BufferedRecord;
 import org.apache.hudi.common.util.Option;
@@ -29,6 +30,7 @@ import org.apache.hudi.common.util.collection.ClosableIterator;
 
 import java.io.IOException;
 import java.io.Serializable;
+import java.util.Collection;
 import java.util.Map;
 
 public interface HoodieFileGroupRecordBuffer<T> {
@@ -118,6 +120,12 @@ public interface HoodieFileGroupRecordBuffer<T> {
   BufferedRecord<T> next();
 
   void close();
+
+  /**
+   * Called once with every valid log block of the scan before the first of them is processed.
+   */
+  default void onLogBlocksToProcess(Collection<HoodieLogBlock> logBlocks) throws IOException {
+  }
 
   /**
    * A matcher of the buffered log records to the rows of base file batches, once the log files are loaded. Empty when

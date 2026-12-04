@@ -463,6 +463,12 @@ class HoodieFileGroupReaderBasedFileFormat(tablePath: String,
     if (!options.contains(skipDeleteBlockContentKey)) {
       readerProps.setProperty(skipDeleteBlockContentKey, sessionConf(spark, skipDeleteBlockContentKey).getOrElse("true"))
     }
+    // With record positions in every log block, the log records match base rows by position, so the scan decodes
+    // them without the record key fields it does not return
+    val skipRecordKeyKey = PositionBasedFileGroupRecordBuffer.SKIP_RECORD_KEY
+    if (!options.contains(skipRecordKeyKey)) {
+      readerProps.setProperty(skipRecordKeyKey, sessionConf(spark, skipRecordKeyKey).getOrElse("true"))
+    }
 
     val (baseReadRequiredSchema, readVectorColumns) = withVectorRewrite(readRequiredSchema)
     val baseFileReadSchemas = if (readVectorColumns.nonEmpty) {

@@ -180,6 +180,34 @@ public abstract class HoodieDataBlock extends HoodieLogBlock {
   }
 
   /**
+   * Returns all the records of this block like {@link #getEngineRecordIterator(HoodieReaderContext)}, leaving the
+   * nullable reader fields named in {@code unreadFields} null where the block format can skip their values without
+   * decoding them. Formats that cannot skip them read them.
+   *
+   * @param readerContext {@link HoodieReaderContext} instance with type T.
+   * @param unreadFields  The top-level reader fields the caller does not use.
+   * @param <T>           The type of engine-specific record representation to return.
+   * @return An iterator containing all records in specified type.
+   */
+  public final <T> ClosableIterator<T> getEngineRecordIterator(HoodieReaderContext<T> readerContext, Set<String> unreadFields) {
+    if (unreadFields.isEmpty() || records.isPresent()) {
+      return getEngineRecordIterator(readerContext);
+    }
+    try {
+      if (readBlockLazily && !getContent().isPresent()) {
+        inflate();
+      }
+      try {
+        return deserializeRecords(readerContext, getContent().get(), unreadFields);
+      } finally {
+        deflate();
+      }
+    } catch (IOException io) {
+      throw new HoodieIOException("Unable to convert content bytes to records", io);
+    }
+  }
+
+  /**
    * Batch get of keys of interest. Implementation can choose to either do full scan and return matched entries or
    * do a seek based parsing and return matched entries.
    *
@@ -351,6 +379,14 @@ public abstract class HoodieDataBlock extends HoodieLogBlock {
    * @throws IOException upon deserialization error.
    */
   protected abstract <T> ClosableIterator<T> deserializeRecords(HoodieReaderContext<T> readerContext, byte[] content) throws IOException;
+
+  /**
+   * Deserializes the content bytes like {@link #deserializeRecords(HoodieReaderContext, byte[])}, leaving the nullable
+   * reader fields named in {@code unreadFields} null when the format can skip them. The default reads every field.
+   */
+  protected <T> ClosableIterator<T> deserializeRecords(HoodieReaderContext<T> readerContext, byte[] content, Set<String> unreadFields) throws IOException {
+    return deserializeRecords(readerContext, content);
+  }
 
   public abstract HoodieLogBlockType getBlockType();
 
