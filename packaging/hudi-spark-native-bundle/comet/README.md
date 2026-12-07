@@ -68,7 +68,7 @@ The bundle then builds against the result with:
 
 ```bash
 mvn clean package -DskipTests -Dspark3.5 \
-  -Dcomet.hudi.build -Ddatafusion.comet.version=1.2.0-hudi-5 \
+  -Dcomet.hudi.build -Ddatafusion.comet.version=1.2.0-hudi-6 \
   -pl packaging/hudi-spark-native-bundle -am
 ```
 
