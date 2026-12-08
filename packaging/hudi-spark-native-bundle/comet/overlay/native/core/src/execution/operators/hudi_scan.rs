@@ -73,7 +73,7 @@ const SLICE_READ_AHEAD: usize = 2;
 /// buffer per task. First used inside the runtime, which `read_slice` checks.
 static LOG_SLICES_OPENED_AHEAD: LazyLock<Arc<Semaphore>> = LazyLock::new(|| {
     let workers = tokio::runtime::Handle::current().metrics().num_workers();
-    Arc::new(Semaphore::new((workers / 4).max(1)))
+    Arc::new(Semaphore::new(workers.max(1)))
 });
 
 /// What a task's table is opened from. The timeline snapshot changes with every
