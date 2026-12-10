@@ -60,6 +60,38 @@ class TestHoodieEmptyRecord {
         () -> assertNull(copy.getData()));
   }
 
+  /**
+   * An index that finds a key in two files tags a new instance of the record with each location,
+   * see {@code HoodieIndexUtils#tagAsNewRecordIfNeeded}; each instance keeps its own.
+   */
+  @ParameterizedTest
+  @EnumSource(HoodieRecord.HoodieRecordType.class)
+  void testNewInstanceKeepsItsOwnLocation(HoodieRecord.HoodieRecordType recordType) {
+    HoodieEmptyRecord<Object> original = new HoodieEmptyRecord<>(
+        new HoodieKey("key", "partition"), HoodieOperation.DELETE, 60L, recordType);
+    HoodieRecordLocation stale = new HoodieRecordLocation("001", "file-1");
+    HoodieRecordLocation live = new HoodieRecordLocation("002", "file-2");
+
+    HoodieRecord<Object> first = original.newInstance();
+    first.setCurrentLocation(stale);
+    HoodieRecord<Object> second = original.newInstance();
+    second.setCurrentLocation(live);
+
+    Properties props = new Properties();
+    String[] orderingFields = {"ts"};
+    assertAll(
+        () -> assertNotSame(original, first),
+        () -> assertNotSame(first, second),
+        () -> assertNull(original.getCurrentLocation()),
+        () -> assertEquals(stale, first.getCurrentLocation()),
+        () -> assertEquals(live, second.getCurrentLocation()),
+        () -> assertEquals(original.getKey(), second.getKey()),
+        () -> assertEquals(HoodieOperation.DELETE, second.getOperation()),
+        () -> assertEquals(60L, second.getOrderingValue(null, props, orderingFields)),
+        () -> assertEquals(recordType, second.getRecordType()),
+        () -> assertTrue(second.isDelete(null, props)));
+  }
+
   private static Stream<Arguments> orderedDeletes() {
     return Stream.of(
         Arguments.of(HoodieOperation.DELETE, 60L, HoodieRecord.HoodieRecordType.FLINK),
