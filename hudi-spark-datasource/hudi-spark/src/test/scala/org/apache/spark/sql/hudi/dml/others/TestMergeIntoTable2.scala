@@ -156,6 +156,53 @@ class TestMergeIntoTable2 extends HoodieSparkSqlTestBase {
     })
   }
 
+  Seq(("cow", false), ("mor", false), ("mor", true)).foreach { case (tableType, updatesAsDeletesAndInserts) =>
+    test(s"Test MERGE INTO with a conditional delete clause before an unconditional update clause on a $tableType "
+      + s"table${if (updatesAsDeletesAndInserts) " writing updates as deletes and inserts" else ""}") {
+      withTempDir { tmp =>
+        val tableName = generateTableName
+        withSQLConf(WRITE_UPDATES_AS_DELETES_AND_INSERTS.key() -> updatesAsDeletesAndInserts.toString) {
+          spark.sql(
+            s"""
+               |create table $tableName (id int, name string, price double) using hudi
+               | location '${tmp.getCanonicalPath}/$tableName'
+               | tblproperties (type = '$tableType', primaryKey = 'id', 'hoodie.record.merge.mode' = 'COMMIT_TIME_ORDERING')
+             """.stripMargin)
+          spark.sql(s"insert into $tableName values (1, 'a1', 10.0), (2, 'a2', 20.0), (3, 'a3', 30.0)")
+          // The matched clauses apply in the order of the statement: the delete clause takes id 1 before the update
+          // clause that takes every matched row
+          spark.sql(
+            s"""
+               |merge into $tableName t
+               |using (select 1 as id, 'x' as name, 0.0d as price, true as del
+               |  union all select 2, 'a2u', 22.0d, false
+               |  union all select 4, 'a4', 40.0d, false) s
+               |on t.id = s.id
+               |when matched and s.del then delete
+               |when matched then update set t.name = s.name, t.price = s.price
+               |when not matched and not s.del then insert (id, name, price) values (s.id, s.name, s.price)
+             """.stripMargin)
+          checkAnswer(s"select id, name, price from $tableName order by id")(
+            Seq(2, "a2u", 22.0), Seq(3, "a3", 30.0), Seq(4, "a4", 40.0))
+          // An update clause before the delete clause takes its rows first
+          spark.sql(
+            s"""
+               |merge into $tableName t
+               |using (select 2 as id, 'keep' as name, 23.0d as price, true as del
+               |  union all select 3, 'z', 0.0d, true
+               |  union all select 4, 'a4u', 44.0d, false) s
+               |on t.id = s.id
+               |when matched and s.name = 'keep' then update set t.name = s.name, t.price = s.price
+               |when matched and s.del then delete
+               |when matched then update set t.name = s.name, t.price = s.price
+             """.stripMargin)
+          checkAnswer(s"select id, name, price from $tableName order by id")(
+            Seq(2, "keep", 23.0), Seq(4, "a4u", 44.0))
+        }
+      }
+    }
+  }
+
   test("Test Merge Into CTAS Table") {
     withTempDir { tmp =>
       withSQLConf("hoodie.payload.combined.schema.validate" -> "true") {

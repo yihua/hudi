@@ -401,7 +401,21 @@ case class MergeIntoHoodieTableCommand(mergeInto: MergeIntoTable) extends Hoodie
     }
   }
 
-  private val updatingActions: Seq[UpdateAction] = mergeInto.matchedActions.collect { case u: UpdateAction => u}
+  /**
+   * The update clauses of the statement. [[ExpressionPayload]] tries the update clauses before the delete clause, so
+   * an update clause that follows the delete clause in the statement takes only the rows the delete clause does not.
+   */
+  private val updatingActions: Seq[UpdateAction] = {
+    val deleteClause = mergeInto.matchedActions.indexWhere(_.isInstanceOf[DeleteAction])
+    mergeInto.matchedActions.zipWithIndex.collect {
+      case (u: UpdateAction, i) if deleteClause >= 0 && i > deleteClause =>
+        val notDeleted = mergeInto.matchedActions(deleteClause).condition
+          .map(condition => Not(EqualNullSafe(condition, Literal.TrueLiteral)))
+          .getOrElse(Literal.FalseLiteral)
+        u.copy(condition = Some(u.condition.map(And(_, notDeleted)).getOrElse(notDeleted)))
+      case (u: UpdateAction, _) => u
+    }
+  }
   private val insertingActions: Seq[InsertAction] = mergeInto.notMatchedActions.collect { case u: InsertAction => u}
   private val deletingActions: Seq[DeleteAction] = mergeInto.matchedActions.collect { case u: DeleteAction => u}
 
