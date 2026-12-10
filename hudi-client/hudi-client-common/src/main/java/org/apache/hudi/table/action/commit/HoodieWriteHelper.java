@@ -79,8 +79,10 @@ public class HoodieWriteHelper<T, R> extends BaseWriteHelper<T, HoodieData<Hoodi
         .map(Pair::getRight);
     // A located Spark SQL MERGE INTO record is first replaced with what its matched clauses make of the record it
     // matches, so its new version is inserted as evaluated instead of taking the not-matched clauses on the insert path
-    return splitLocatedRecords(
-        HoodieIndexUtils.mergeLocatedExpressionPayloadRecords(latestTaggedRecords, table.getConfig(), table, parallelism, true), table);
+    HoodieData<HoodieRecord<T>> resolvedRecords = HoodieIndexUtils.evaluatesMatchedClausesOnSource(table.getConfig())
+        ? HoodieIndexUtils.evaluateLocatedExpressionPayloadRecordsOnSource(latestTaggedRecords, table.getConfig())
+        : HoodieIndexUtils.mergeLocatedExpressionPayloadRecords(latestTaggedRecords, table.getConfig(), table, parallelism, true);
+    return splitLocatedRecords(resolvedRecords, table);
   }
 
   @Override

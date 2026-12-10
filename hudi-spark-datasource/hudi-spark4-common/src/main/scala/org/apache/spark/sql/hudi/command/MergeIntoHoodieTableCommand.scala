@@ -141,15 +141,43 @@ case class MergeIntoHoodieTableCommand(mergeInto: MergeIntoTable) extends Hoodie
    * both, which a statement on a table with a record key asks for when a matched clause refers to a field of the
    * target table in its condition or in an assigned value. See [[HoodieWriteConfig.SPARK_SQL_MERGE_INTO_READS_TARGET_KEY]].
    */
-  private lazy val readsTargetRecordsOnWrite: Boolean = appendsUpdatesToLogFiles && hasPrimaryKey() &&
-    mergeInto.matchedActions.exists { action =>
-      val assignedValues = action match {
-        case update: UpdateAction => update.assignments.map(_.value)
-        case _ => Seq.empty
+  private lazy val readsTargetRecordsOnWrite: Boolean = appendsUpdatesToLogFiles && hasPrimaryKey() && matchedClausesReferToTarget
+
+  private lazy val matchedClausesReferToTarget: Boolean = mergeInto.matchedActions.exists { action =>
+    val assignedValues = action match {
+      case update: UpdateAction => update.assignments.map(_.value)
+      case _ => Seq.empty
+    }
+    (action.condition.toSeq ++ assignedValues).exists(_.collect {
+      case attr: AttributeReference if mergeInto.targetTable.outputSet.contains(attr) => attr
+    }.nonEmpty)
+  }
+
+  /**
+   * Whether a write of updates as deletes and inserts reads the records the source records match to evaluate the
+   * matched clauses, which it needs when a matched clause refers to a field of the target table, or an update clause
+   * leaves a field unassigned. See [[HoodieWriteConfig.SPARK_SQL_MERGE_INTO_READS_TARGET_KEY]].
+   */
+  private lazy val readsTargetRecordsToSplitUpdates: Boolean = !hasPrimaryKey() || matchedClausesReferToTarget ||
+    updatingActions.exists { update =>
+      mergeInto.targetTable.output.filterNot(attr => isMetaField(attr.name) || mergeConditionValue(attr).isDefined).exists { attr =>
+        !update.assignments.exists(_.key match {
+          case assigned: Attribute => attributeEquals(assigned, attr)
+          case _ => false
+        })
       }
-      (action.condition.toSeq ++ assignedValues).exists(_.collect {
-        case attr: AttributeReference if mergeInto.targetTable.outputSet.contains(attr) => attr
-      }.nonEmpty)
+    }
+
+  /**
+   * The source value the merge condition equates a record key or partition column of the target table to, which an
+   * update clause that leaves the column unassigned writes on a merge-on-read table that writes updates as deletes and
+   * inserts: the matched record has that value, and the write need not read it.
+   */
+  private def mergeConditionValue(attr: Attribute): Option[Expression] =
+    if (targetTableType == MOR_TABLE_TYPE_OPT_VAL && !appendsUpdatesToLogFiles && hasPrimaryKey()) {
+      recordKeyAttributeToConditionExpression.collectFirst { case (keyAttr, expr) if attributeEquals(keyAttr, attr) => expr }
+    } else {
+      None
     }
 
   /**
@@ -1030,7 +1058,7 @@ case class MergeIntoHoodieTableCommand(mergeInto: MergeIntoTable) extends Hoodie
                       if (evaluatesMatchedClausesOnSourceOnly) {
                         Assignment(attr, Literal(null))
                       } else {
-                        Assignment(attr, attr)
+                        Assignment(attr, mergeConditionValue(attr).getOrElse(attr))
                       }
                     case PartialAssignmentMode.DEFAULT_VALUE =>
                       Assignment(attr, Literal.default(attr.dataType))
@@ -1173,7 +1201,8 @@ case class MergeIntoHoodieTableCommand(mergeInto: MergeIntoTable) extends Hoodie
       HoodieSparkSqlWriter.SQL_MERGE_INTO_WRITES.key -> "true",
       // Only primary keyless table requires prepped keys and upsert
       HoodieWriteConfig.SPARK_SQL_MERGE_INTO_PREPPED_KEY -> isPrimaryKeylessTable.toString,
-      HoodieWriteConfig.SPARK_SQL_MERGE_INTO_READS_TARGET_KEY -> readsTargetRecordsOnWrite.toString,
+      HoodieWriteConfig.SPARK_SQL_MERGE_INTO_READS_TARGET_KEY ->
+        (if (appendsUpdatesToLogFiles) readsTargetRecordsOnWrite else readsTargetRecordsToSplitUpdates).toString,
       HoodieWriteConfig.COMBINE_BEFORE_UPSERT.key() -> (!StringUtils.isNullOrEmpty(orderingFieldsAsString)).toString
     )
 

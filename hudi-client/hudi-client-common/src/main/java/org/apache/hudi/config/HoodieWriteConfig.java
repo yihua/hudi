@@ -1061,7 +1061,10 @@ public class HoodieWriteConfig extends HoodieConfig {
   /**
    * Config key with boolean value that indicates whether the matched clauses of a MERGE INTO Spark SQL operation
    * refer to fields of the target table, so that an upsert that appends updates to the log files of a
-   * merge-on-read table reads the records the source records match to evaluate the clauses.
+   * merge-on-read table reads the records the source records match to evaluate the clauses. For a write of updates
+   * as deletes and inserts, it is also set when an update clause leaves a field of the target table unassigned; when
+   * it is false there and the index is a record index, the write evaluates the matched clauses on the source records
+   * without reading the records they match.
    */
   public static final String SPARK_SQL_MERGE_INTO_READS_TARGET_KEY = "_hoodie.spark.sql.merge.into.reads.target";
 
