@@ -1427,12 +1427,8 @@ public abstract class HoodieWriterClientTestHarness extends HoodieCommonTestHarn
     assertEquals(0, metaClient.getActiveTimeline().getTimelineOfActions(CollectionUtils.createSet(ROLLBACK_ACTION)).countInstants());
     assertEquals(2, metaClient.getActiveTimeline().filterInflights().countInstants());
     assertEquals(2, metaClient.getActiveTimeline().getCommitsTimeline().filterCompletedInstants().countInstants());
-    // Wait till enough time passes such that the first 2 failed commits heartbeats are expired
-    boolean conditionMet = false;
-    while (!conditionMet) {
-      conditionMet = client.getHeartbeatClient().isHeartbeatExpired("300");
-      Thread.sleep(100);
-    }
+    expireHeartbeats(client.getConfig(), "200", "300");
+    assertTrue(client.getHeartbeatClient().isHeartbeatExpired("300"));
     client.close();
     client = getHoodieWriteClient(getParallelWritingWriteConfig(cleaningPolicy, populateMetaFields));
     // Perform 1 successful write
@@ -1453,6 +1449,18 @@ public abstract class HoodieWriterClientTestHarness extends HoodieCommonTestHarn
       // There should be no clean or rollback action on the timeline
       assertEquals(0, timeline.getTimelineOfActions(CollectionUtils.createSet(CLEAN_ACTION)).countInstants());
       assertEquals(3, timeline.getCommitsTimeline().filterCompletedInstants().countInstants());
+    }
+  }
+
+  /**
+   * Sets the heartbeat files of the given instants to a time past the heartbeat expiry of {@code config},
+   * as if their writers had stopped heartbeating that long ago.
+   */
+  protected void expireHeartbeats(HoodieWriteConfig config, String... instantTimes) throws IOException {
+    long expiredTime = System.currentTimeMillis()
+        - config.getHoodieClientHeartbeatIntervalInMs() * (config.getHoodieClientHeartbeatTolerableMisses() + 1);
+    for (String instantTime : instantTimes) {
+      storage.setModificationTime(new StoragePath(HoodieTableMetaClient.getHeartbeatFolderPath(basePath), instantTime), expiredTime);
     }
   }
 
@@ -1484,12 +1492,8 @@ public abstract class HoodieWriterClientTestHarness extends HoodieCommonTestHarn
         100, dataGen::generateInserts, BaseHoodieWriteClient::bulkInsert, false, 100, 300,
         0, true, INSTANT_GENERATOR, true);
     client.close();
-    // Wait till enough time passes such that the 2 failed commits heartbeats are expired
-    boolean conditionMet = false;
-    while (!conditionMet) {
-      conditionMet = client.getHeartbeatClient().isHeartbeatExpired("400");
-      Thread.sleep(2000);
-    }
+    expireHeartbeats(client.getConfig(), "200", "300", "400");
+    assertTrue(client.getHeartbeatClient().isHeartbeatExpired("400"));
     client.clean();
     HoodieActiveTimeline timeline = metaClient.getActiveTimeline().reload();
     assertEquals(3, timeline.getTimelineOfActions(CollectionUtils.createSet(ROLLBACK_ACTION)).countInstants());
@@ -1548,12 +1552,8 @@ public abstract class HoodieWriterClientTestHarness extends HoodieCommonTestHarn
     assertEquals(2, metaClient.getActiveTimeline().filterInflights().countInstants());
     assertEquals(2, metaClient.getActiveTimeline().getCommitsTimeline().filterCompletedInstants().countInstants());
     client = getHoodieWriteClient(getParallelWritingWriteConfig(cleaningPolicy, populateMetaFields));
-    // Wait till enough time passes such that the first 2 failed commits heartbeats are expired
-    boolean conditionMet = false;
-    while (!conditionMet) {
-      conditionMet = client.getHeartbeatClient().isHeartbeatExpired("300");
-      Thread.sleep(2000);
-    }
+    expireHeartbeats(client.getConfig(), "200", "300");
+    assertTrue(client.getHeartbeatClient().isHeartbeatExpired("300"));
     Future<Object> commit4 = service.submit(() -> castWriteBatch(getHoodieWriteClient(getParallelWritingWriteConfig(cleaningPolicy, populateMetaFields)),
         "500", "400", Option.of(Arrays.asList("500")), "500", 100, dataGen::generateInserts,
         BaseHoodieWriteClient::bulkInsert, false, 100, 100, 0, INSTANT_GENERATOR));
