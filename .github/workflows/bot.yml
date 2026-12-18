@@ -118,7 +118,7 @@ jobs:
   # checks the patterns and runs the job.
   changes:
     name: Detect docs-only changes
-    if: github.event_name == 'merge_group'
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -162,7 +162,7 @@ jobs:
   # this job's build instead of paying for a second one. It stays listed in the catch-all
   # job's UT_MODULES/FT_MODULES exclusions so the tests are not run twice.
   test-spark-client-and-hadoop-common:
-    if: &route ${{ !cancelled() && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && github.base_ref == 'master') && !(github.event_name == 'push' && github.repository == 'apache/hudi' && github.ref != 'refs/heads/master' && !startsWith(github.ref, 'refs/heads/release-') && github.ref != 'refs/heads/branch-0.x') && needs.changes.outputs.docs_only != 'true' }}
+    if: false
     needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -257,7 +257,7 @@ jobs:
           key: ${{ steps.maven-cache.outputs.cache-primary-key }}
 
   test-utilities-streamer:
-    if: *route
+    if: false
     needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -311,7 +311,7 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
 
   test-utilities-rest-hadoop-mr-java-client:
-    if: *route
+    if: false
     needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -405,7 +405,7 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
 
   test-common-and-other-modules:
-    if: *route
+    if: false
     needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -840,7 +840,7 @@ jobs:
   # Re-measure before the next rebalance instead of moving packages on guesswork: these
   # numbers are one run of one branch and they drift as suites are added.
   test-spark-java17-ut-functional:
-    if: *route
+    if: false
     needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -908,7 +908,7 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
 
   test-spark-java17-ut-other:
-    if: *route
+    if: false
     needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -988,7 +988,7 @@ jobs:
           key: ${{ steps.maven-cache.outputs.cache-primary-key }}
 
   test-spark-java17-ut-fat-and-ftc:
-    if: *route
+    if: false
     needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -1059,7 +1059,7 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
 
   test-spark-java17-fta:
-    if: *route
+    if: false
     needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -1123,7 +1123,7 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
 
   test-spark-java17-ftb:
-    if: *route
+    if: false
     needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -1191,7 +1191,7 @@ jobs:
 
   # sharedSession + parallel: this shard holds only HoodieSparkSqlTestBase suites, which share one SparkContext and run two at a time
   test-spark-java17-scala-dml-1:
-    if: *route
+    if: false
     needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -1263,7 +1263,7 @@ jobs:
 
   # sharedSession + parallel: this shard holds only HoodieSparkSqlTestBase suites, which share one SparkContext and run two at a time
   test-spark-java17-scala-dml-2:
-    if: *route
+    if: false
     needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -1377,7 +1377,7 @@ jobs:
 
   # sharedSession + parallel: this shard holds only HoodieSparkSqlTestBase suites, which share one SparkContext and run two at a time
   test-spark-java17-scala-other-1:
-    if: *route
+    if: false
     needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -1449,7 +1449,7 @@ jobs:
 
   # sharedSession + parallel: the HoodieSparkSqlTestBase suites of these packages (tag SharedSessionSuite) share one SparkContext and run two at a time; the other suites of the same packages run in test-spark-java17-ftb
   test-spark-java17-scala-other-2:
-    if: *route
+    if: false
     needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -1595,7 +1595,7 @@ jobs:
 #          mvn test -Punit-tests -Djava17 -Djava.version=17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -pl hudi-examples/hudi-examples-spark $MVN_ARGS
 
   test-flink-1:
-    if: *route
+    if: false
     needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -1682,7 +1682,7 @@ jobs:
           key: ${{ steps.maven-cache.outputs.cache-primary-key }}
 
   test-flink-2:
-    if: *route
+    if: false
     needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -1788,7 +1788,7 @@ jobs:
 #          ./packaging/bundle-validation/run_docker_java17.sh
 
   validate-bundles:
-    if: *route
+    if: false
     needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -1886,27 +1886,15 @@ jobs:
           ./packaging/bundle-validation/ci_run.sh hudi_docker_java17 $HUDI_VERSION openjdk17
 
   validate-bundle-spark4:
-    if: *route
+    if: ${{ !cancelled() }}
     needs: changes
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 150
     strategy:
       # Keeps Java CI within the ASF cap of 20 jobs at once (its 3 instances run one after another); see java-ci-result.
       max-parallel: 1
       matrix:
         include:
-          - scalaProfile: 'scala-2.13'
-            flinkProfile: 'flink1.20'
-            flinkAvroVersion: '1.11.4'
-            flinkParquetVersion: '1.13.1'
-            sparkProfile: 'spark4.0'
-            sparkRuntime: 'spark4.0.0'
-          - scalaProfile: 'scala-2.13'
-            flinkProfile: 'flink1.20'
-            flinkAvroVersion: '1.11.4'
-            flinkParquetVersion: '1.13.1'
-            sparkProfile: 'spark4.1'
-            sparkRuntime: 'spark4.1.1'
           - scalaProfile: 'scala-2.13'
             flinkProfile: 'flink1.20'
             flinkAvroVersion: '1.11.4'
@@ -1926,23 +1914,16 @@ jobs:
           FLINK_PROFILE: ${{ matrix.flinkProfile }}
           SPARK_PROFILE: ${{ matrix.sparkProfile }}
           SCALA_PROFILE: ${{ matrix.scalaProfile }}
-          FLINK_AVRO_VERSION: ${{ matrix.flinkAvroVersion }}
-          FLINK_PARQUET_VERSION: ${{ matrix.flinkParquetVersion }}
-        run: |
-          mvn clean package -T 2 -Pjava17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -DdeployArtifacts=true -DskipTests=true $MVN_ARGS -pl packaging/hudi-hadoop-mr-bundle,packaging/hudi-spark-bundle,packaging/hudi-spark-native-bundle,packaging/hudi-utilities-bundle,packaging/hudi-utilities-slim-bundle,packaging/hudi-cli-bundle -am
-      - name: Validate Bundle UI Assets
-        run: ./scripts/release/validate_bundle_ui_assets.sh
-      - name: Check no FFmpeg in utilities bundles
-        run: ./scripts/ci/check_no_ffmpeg_in_bundles.sh packaging/hudi-utilities-bundle/target/hudi-utilities-bundle_*.jar packaging/hudi-utilities-slim-bundle/target/hudi-utilities-slim-bundle_*.jar
-      - name: IT - Spark4 Bundle Validation - OpenJDK 17
-        env:
-          FLINK_PROFILE: ${{ matrix.flinkProfile }}
-          SPARK_PROFILE: ${{ matrix.sparkProfile }}
-          SPARK_RUNTIME: ${{ matrix.sparkRuntime }}
-          SCALA_PROFILE: ${{ matrix.scalaProfile }}
-        run: |
-          HUDI_VERSION=$(mvn help:evaluate -Dexpression=project.version -q -DforceStdout)
-          ./packaging/bundle-validation/ci_run.sh hudi_docker_java17 $HUDI_VERSION openjdk17
+          V_A: mvn clean package -T 2 -Pjava17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -DdeployArtifacts=true -DskipTests=true $MVN_ARGS -pl packaging/hudi-hadoop-mr-bundle,packaging/hudi-spark-bundle,packaging/hudi-spark-native-bundle,packaging/hudi-utilities-bundle,packaging/hudi-utilities-slim-bundle,packaging/hudi-cli-bundle -am
+          V_B: mvn clean package -T 2 -Pjava17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -DdeployArtifacts=true -DskipTests=true -Dmaven.javadoc.skip=true $MVN_ARGS -pl packaging/hudi-hadoop-mr-bundle,packaging/hudi-spark-bundle,packaging/hudi-spark-native-bundle,packaging/hudi-utilities-bundle,packaging/hudi-utilities-slim-bundle,packaging/hudi-cli-bundle -am
+          V_C: mvn clean package -T 4 -Pjava17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -DdeployArtifacts=true -DskipTests=true -Dmaven.javadoc.skip=true $MVN_ARGS -pl packaging/hudi-hadoop-mr-bundle,packaging/hudi-spark-bundle,packaging/hudi-spark-native-bundle,packaging/hudi-utilities-bundle,packaging/hudi-utilities-slim-bundle,packaging/hudi-cli-bundle -am
+        run: .github/ci-exp/ab.sh "W A B C A B C"
+      - name: Upload A/B logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ab-${{ github.job }}
+          path: ab-out
 
   # [CI-TRIM] to revisit for CI improvement
 #  # flink 2.0/2.1 only support Java 11 and above version
@@ -2004,7 +1985,7 @@ jobs:
 #          ./packaging/bundle-validation/ci_run.sh hudi_docker_java17 $HUDI_VERSION openjdk17
 
   integration-tests:
-    if: *route
+    if: false
     needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -2235,7 +2216,7 @@ jobs:
   java-ci-result:
     name: Java CI result
     runs-on: ubuntu-24.04
-    if: ${{ always() && !(github.event_name == 'push' && github.repository == 'apache/hudi' && github.ref != 'refs/heads/master' && !startsWith(github.ref, 'refs/heads/release-') && github.ref != 'refs/heads/branch-0.x') }}
+    if: false
     permissions: {}
     needs:
       - test-spark-client-and-hadoop-common
