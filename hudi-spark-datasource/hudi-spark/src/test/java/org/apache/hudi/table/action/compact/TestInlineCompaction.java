@@ -40,6 +40,7 @@ import java.util.List;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
+import static org.apache.hudi.common.table.timeline.HoodieInstantTimeGenerator.instantTimeMinusMillis;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 
@@ -182,13 +183,12 @@ public class TestInlineCompaction extends CompactionTestBase {
     HoodieWriteConfig cfg = getConfigForInlineCompaction(5, 10, CompactionTriggerStrategy.TIME_ELAPSED);
 
     try (SparkRDDWriteClient<?> writeClient = getHoodieWriteClient(cfg)) {
-      String instantTime = WriteClientTestUtils.createNewInstantTime();
+      // 10s before the next commit, that will trigger compaction
+      String instantTime = instantTimeMinusMillis(WriteClientTestUtils.createNewInstantTime(), 10000);
       List<HoodieRecord> records = dataGen.generateInserts(instantTime, 10);
       SparkRDDReadClient readClient = getHoodieReadClient(cfg.getBasePath());
       runNextDeltaCommits(writeClient, readClient, Arrays.asList(instantTime), records, cfg, true, new ArrayList<>());
 
-      // after 10s, that will trigger compaction
-      waitForMs(10000);
       String finalInstant = WriteClientTestUtils.createNewInstantTime();
       HoodieTableMetaClient metaClient = createMetaClient(cfg.getBasePath());
       createNextDeltaCommit(finalInstant, dataGen.generateUpdates(finalInstant, 100), writeClient, metaClient, cfg, false);
@@ -216,11 +216,14 @@ public class TestInlineCompaction extends CompactionTestBase {
 
       metaClient = createMetaClient(cfg.getBasePath());
       assertEquals(4, metaClient.getActiveTimeline().getWriteTimeline().countInstants());
-      // 4th commit, that will trigger compaction because reach the time elapsed
-      metaClient = createMetaClient(cfg.getBasePath());
-      waitForMs(60000);
-      finalInstant = WriteClientTestUtils.createNewInstantTime();
-      createNextDeltaCommit(finalInstant, dataGen.generateUpdates(finalInstant, 10), writeClient, metaClient, cfg, false);
+      // 4th commit, that will trigger compaction because reach the time elapsed (1s threshold)
+      HoodieWriteConfig timeCfg = getConfigForInlineCompaction(3, 1, CompactionTriggerStrategy.NUM_OR_TIME);
+      try (SparkRDDWriteClient<?> timeWriteClient = getHoodieWriteClient(timeCfg)) {
+        metaClient = createMetaClient(cfg.getBasePath());
+        waitForMs(1000);
+        finalInstant = WriteClientTestUtils.createNewInstantTime();
+        createNextDeltaCommit(finalInstant, dataGen.generateUpdates(finalInstant, 10), timeWriteClient, metaClient, timeCfg, false);
+      }
 
       metaClient = createMetaClient(cfg.getBasePath());
       assertEquals(6, metaClient.getActiveTimeline().getWriteTimeline().countInstants());
@@ -235,6 +238,8 @@ public class TestInlineCompaction extends CompactionTestBase {
       List<HoodieRecord> records = dataGen.generateInserts(WriteClientTestUtils.createNewInstantTime(), 10);
       SparkRDDReadClient readClient = getHoodieReadClient(cfg.getBasePath());
       List<String> instants = IntStream.range(0, 2).mapToObj(i -> WriteClientTestUtils.createNewInstantTime()).collect(Collectors.toList());
+      // the first delta commit is 20s before the 3rd commit
+      instants.set(0, instantTimeMinusMillis(instants.get(0), 20000));
       runNextDeltaCommits(writeClient, readClient, instants, records, cfg, true, new ArrayList<>());
       HoodieTableMetaClient metaClient = createMetaClient(cfg.getBasePath());
 
@@ -242,7 +247,6 @@ public class TestInlineCompaction extends CompactionTestBase {
       assertEquals(2, metaClient.getActiveTimeline().getWriteTimeline().countInstants());
       // 3d commit, that will trigger compaction
       metaClient = createMetaClient(cfg.getBasePath());
-      waitForMs(20000);
       String finalInstant = WriteClientTestUtils.createNewInstantTime();
       createNextDeltaCommit(finalInstant, dataGen.generateUpdates(finalInstant, 10), writeClient, metaClient, cfg, false);
 
@@ -296,12 +300,13 @@ public class TestInlineCompaction extends CompactionTestBase {
         .build();
     String instantTime;
     try (SparkRDDWriteClient<?> writeClient = getHoodieWriteClient(cfg)) {
-      List<String> instants = IntStream.range(0, 2).mapToObj(i -> WriteClientTestUtils.createNewInstantTime()).collect(Collectors.toList());
+      // 10s before the compaction instant
+      List<String> instants = IntStream.range(0, 2)
+          .mapToObj(i -> instantTimeMinusMillis(WriteClientTestUtils.createNewInstantTime(), 10000)).collect(Collectors.toList());
       List<HoodieRecord> records = dataGen.generateInserts(instants.get(0), 100);
       SparkRDDReadClient readClient = getHoodieReadClient(cfg.getBasePath());
       runNextDeltaCommits(writeClient, readClient, instants, records, cfg, true, new ArrayList<>());
       // Schedule compaction instantTime, make it in-flight (simulates inline compaction failing)
-      waitForMs(10000);
       instantTime = WriteClientTestUtils.createNewInstantTime();
       scheduleCompaction(instantTime, writeClient, cfg);
       moveCompactionFromRequestedToInflight(instantTime, cfg);
