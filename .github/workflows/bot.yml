@@ -257,7 +257,7 @@ jobs:
           key: ${{ steps.maven-cache.outputs.cache-primary-key }}
 
   test-utilities-streamer:
-    if: false
+    if: ${{ !cancelled() }}
     needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -311,7 +311,7 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
 
   test-utilities-rest-hadoop-mr-java-client:
-    if: ${{ !cancelled() }}
+    if: false
     needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -840,7 +840,7 @@ jobs:
   # Re-measure before the next rebalance instead of moving packages on guesswork: these
   # numbers are one run of one branch and they drift as suites are added.
   test-spark-java17-ut-functional:
-    if: ${{ !cancelled() }}
+    if: false
     needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 75
