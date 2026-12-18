@@ -41,6 +41,8 @@ import java.util.function.Function;
 @Slf4j
 public abstract class HoodieAsyncService implements Serializable {
   private static final long POLLING_SECONDS = 10;
+  // Queued on a graceful shutdown to wake the threads waiting for the next pending instant
+  private static final String SHUTDOWN_SIGNAL = "__shutdown__";
 
   // Flag indicating whether an error is incurred in the service; volatile as callers poll it from other threads
   protected volatile boolean hasError;
@@ -129,6 +131,7 @@ public abstract class HoodieAsyncService implements Serializable {
         if (force) {
           executor.shutdownNow();
         } else {
+          pendingInstants.add(SHUTDOWN_SIGNAL);
           executor.shutdown();
           try {
             // Wait for some max time after requesting shutdown
@@ -222,6 +225,11 @@ public abstract class HoodieAsyncService implements Serializable {
   String fetchNextAsyncServiceInstant() throws InterruptedException {
     log.info("Waiting for next instant up to {} seconds", POLLING_SECONDS);
     String instantTime = pendingInstants.poll(POLLING_SECONDS, TimeUnit.SECONDS);
+    if (SHUTDOWN_SIGNAL.equals(instantTime)) {
+      // Leave the signal for the other waiting threads
+      pendingInstants.add(SHUTDOWN_SIGNAL);
+      return null;
+    }
     if (instantTime != null) {
       try {
         queueLock.lock();
