@@ -66,6 +66,7 @@ import org.apache.hudi.utilities.HiveIncrementalPuller;
 import org.apache.hudi.utilities.IdentitySplitter;
 import org.apache.hudi.utilities.UtilHelpers;
 import org.apache.hudi.utilities.checkpointing.InitialCheckPointProvider;
+import org.apache.hudi.utilities.config.HoodieStreamerConfig;
 import org.apache.hudi.utilities.ingestion.HoodieIngestionException;
 import org.apache.hudi.utilities.ingestion.HoodieIngestionMetrics;
 import org.apache.hudi.utilities.ingestion.HoodieIngestionService;
@@ -930,10 +931,11 @@ public class HoodieStreamer implements Serializable {
 
     private void handleUpsertException(HoodieUpsertException ue) {
       if (ue.getCause() instanceof HoodieClusteringUpdateException) {
-        log.warn("Write rejected due to conflicts with pending clustering operation. Going to retry after 1 min with the hope "
-            + "that clustering will complete by then.", ue);
+        long retryIntervalMs = ConfigUtils.getLongWithAltKeys(props, HoodieStreamerConfig.CLUSTERING_CONFLICT_RETRY_INTERVAL_MS);
+        log.warn("Write rejected due to conflicts with pending clustering operation. Going to retry after {} ms with the hope "
+            + "that clustering will complete by then.", retryIntervalMs, ue);
         try {
-          Thread.sleep(60000); // Intentionally not using cfg.minSyncIntervalSeconds, since it could be too high or it could be 0.
+          Thread.sleep(retryIntervalMs); // Intentionally not using cfg.minSyncIntervalSeconds, since it could be too high or it could be 0.
           // Once the Hudi Streamer gets past this clustering update exception, regular syncs will honor cfg.minSyncIntervalSeconds.
         } catch (InterruptedException e) {
           throw new HoodieException("Deltastreamer interrupted while waiting for next round ", e);
