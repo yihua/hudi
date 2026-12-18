@@ -49,6 +49,10 @@ elif [ "$mode" = fork ]; then
     echo "no merge base of $head with apache/hudi master" >&2
     exit 1
   fi
+  # EXPERIMENT ONLY: report the merge base, then compare with the parent commit so that only the
+  # last commit (a hudi-flink change) counts.
+  echo "experiment: merge base with apache/hudi master is $base" >> "$GITHUB_STEP_SUMMARY"
+  base=$(git -C "$work/history" rev-parse "$head^")
 else
   echo "unknown mode: $mode" >&2
   exit 1
