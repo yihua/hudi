@@ -548,14 +548,14 @@ public class TestHoodieClientMultiWriter extends HoodieClientTestBase {
 
       StoragePath heartbeatFilePath = new StoragePath(
           HoodieTableMetaClient.getHeartbeatFolderPath(basePath) + StoragePath.SEPARATOR + nextCommitTime3);
-      storage.create(heartbeatFilePath, true);
+      storage.create(heartbeatFilePath, true).close();
 
-      // Wait for heart beat expired for failed commitTime3 "003"
-      // Otherwise commit4 still can see conflict between failed write 003. The early-conflict
-      // check treats 003 as alive until its heartbeat is older than
+      // Expire the heartbeat of failed commitTime3 "003", otherwise commit4 still sees a conflict
+      // with it. The early-conflict check treats 003 as alive until its heartbeat is older than
       // (tolerable misses * heartbeat interval); tolerable misses is pinned in
-      // buildWriteConfigForEarlyConflictDetect, so wait one interval past that window.
-      Thread.sleep(heartBeatIntervalForCommit4 * (EARLY_CONFLICT_HEARTBEAT_TOLERABLE_MISSES + 1));
+      // buildWriteConfigForEarlyConflictDetect, so back-date it one interval past that window.
+      storage.setModificationTime(heartbeatFilePath,
+          System.currentTimeMillis() - heartBeatIntervalForCommit4 * (EARLY_CONFLICT_HEARTBEAT_TOLERABLE_MISSES + 1));
 
       final String nextCommitTime4 = "004";
       final SparkRDDWriteClient finalClient4 = client4;
