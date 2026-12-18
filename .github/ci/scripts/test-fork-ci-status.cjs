@@ -382,12 +382,8 @@ const functions = {
 const withName = (github) => ({ ...github, workflow: ci.name });
 const group = (github) => interpolate(ci.workflow.concurrency.group, { github: withName(github) });
 const cancels = (github) => interpolate(ci.workflow.concurrency['cancel-in-progress'], { github: withName(github) });
-// The `changes` job runs on merge_group only, so it is skipped and has no outputs by default.
-const skippedChanges = { changes: { result: 'skipped', outputs: {} } };
-const jobIf = (job, github, needs = skippedChanges) =>
-  interpolate(ci.workflow.jobs[job].if, { github: withName(github), needs, ...functions });
-const testJobs = Object.keys(ci.workflow.jobs).filter((job) =>
-  ![ci.aggregate, 'changes'].includes(job));
+const jobIf = (job, github) => interpolate(ci.workflow.jobs[job].if, { github: withName(github), ...functions });
+const testJobs = Object.keys(ci.workflow.jobs).filter((job) => job !== ci.aggregate);
 // GitHub expressions resolve absent properties to an empty string.
 function context({
   event_name, repository = 'apache/hudi', ref = 'refs/heads/feature', sha = 'first',
@@ -408,15 +404,13 @@ const upstreamPush = (branch) => context({ event_name: 'push', ref: 'refs/heads/
 
 const FORK_PR = "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && github.base_ref == 'master'";
 const UPSTREAM_OTHER_PUSH = "github.event_name == 'push' && github.repository == 'apache/hudi' && github.ref != 'refs/heads/master' && !startsWith(github.ref, 'refs/heads/release-') && github.ref != 'refs/heads/branch-0.x'";
-const DOCS_ONLY = "needs.changes.outputs.docs_only == 'true'";
 // PyYAML resolves the `*route` aliases, so every test job shows the expanded condition.
 test('every test job carries the route condition, and the aggregate job does not', () => {
   assert.ok(testJobs.length > 1);
   for (const job of testJobs) {
     assert.equal(ci.workflow.jobs[job].if,
-      '${{ !cancelled() && !(' + FORK_PR + ') && !(' + UPSTREAM_OTHER_PUSH + ') && ' + DOCS_ONLY.replace('==', '!=') + ' }}',
-      job);
-    assert.equal(ci.workflow.jobs[job].needs, 'changes', job);
+      '${{ !(' + FORK_PR + ') && !(' + UPSTREAM_OTHER_PUSH + ') }}', job);
+    assert.equal(ci.workflow.jobs[job].needs, undefined, job);
   }
   const aggregate = ci.workflow.jobs[ci.aggregate];
   assert.equal(aggregate.if, '${{ always() && !(' + UPSTREAM_OTHER_PUSH + ') }}');
@@ -428,9 +422,9 @@ test('every test job carries the route condition, and the aggregate job does not
 test('the matrix-expanded test jobs stay within the ASF cap of 20 jobs at once', () => {
   let total = 0;
   for (const job of testJobs) {
-    // All test jobs start together once `changes` is done. A test job that waited on another would
-    // not run at the same time as it, which this count does not model; extend it first.
-    assert.equal(ci.workflow.jobs[job].needs, 'changes', job);
+    // All test jobs start together. A test job that waited on another would not run at the same
+    // time as it, which this count does not model; extend it first.
+    assert.equal(ci.workflow.jobs[job].needs, undefined, job);
     const strategy = ci.workflow.jobs[job].strategy;
     const matrix = strategy?.matrix;
     const axes = Object.keys(matrix || {}).filter((key) => !['include', 'exclude'].includes(key));
@@ -494,17 +488,13 @@ test('IT_MODULES lists every module with integration-test classes but hudi-flink
   assert.deepEqual([...listed].sort(), [...modules].sort());
 });
 
-// [case, context, whether the test jobs run, whether the aggregate job runs, the `changes` job]
-for (const [name, github, tests, aggregate, needs] of [
+// [case, context, whether the test jobs run, whether the aggregate job runs]
+for (const [name, github, tests, aggregate] of [
   ['fork PR to master', forkPr, false, true],
   ['fork PR to release-1.2', { ...forkPr, base_ref: 'release-1.2' }, true, true],
   ['fork PR to branch-0.x', { ...forkPr, base_ref: 'branch-0.x' }, true, true],
   ['same-repository PR to master', upstreamPr, true, true],
   ['merge queue', queue, true, true],
-  ['merge queue with a docs-only change', queue, false, true, { changes: { result: 'success', outputs: { docs_only: 'true' } } }],
-  ['merge queue with a code change', queue, true, true, { changes: { result: 'success', outputs: { docs_only: 'false' } } }],
-  // A failed selector has no outputs, so the queue tests everything.
-  ['merge queue with a failed selector', queue, true, true, { changes: { result: 'failure', outputs: {} } }],
   // Only the event_name guard keeps a queue run from matching FORK_PR if base_ref were set.
   ['merge queue with a base_ref', { ...queue, base_ref: 'master' }, true, true],
   ['upstream push to master', upstreamPush('master'), true, true],
@@ -515,10 +505,8 @@ for (const [name, github, tests, aggregate, needs] of [
   ['manual run on an upstream branch', context({ event_name: 'workflow_dispatch' }), true, true],
 ]) {
   test('routes ' + name, () => {
-    for (const job of testJobs) assert.equal(jobIf(job, github, needs), tests, job);
-    assert.equal(jobIf(ci.aggregate, github, needs), aggregate, ci.aggregate);
-    // The selector runs on merge_group only; GitHub evaluates an `if` without ${{ }} as an expression.
-    assert.equal(evaluate(ci.workflow.jobs.changes.if, { github }), github.event_name === 'merge_group');
+    for (const job of testJobs) assert.equal(jobIf(job, github), tests, job);
+    assert.equal(jobIf(ci.aggregate, github), aggregate, ci.aggregate);
   });
 }
 function aggregateFails(github, results, overrides = {}) {
@@ -533,27 +521,20 @@ test('the aggregate job accepts skipped test jobs only on fork PRs to master', (
   for (const results of [['skipped', 'failure'], ['cancelled', 'skipped'], ['success', 'skipped'], ['success', 'success']]) {
     assert.equal(aggregateFails(forkPr, results), true, results.join());
   }
-  for (const github of [upstreamPr, forkPush, upstreamPush('master'), { ...forkPr, base_ref: 'release-1.2' }]) {
+  for (const github of [upstreamPr, forkPush, upstreamPush('master'), { ...forkPr, base_ref: 'release-1.2' }, queue]) {
     assert.equal(aggregateFails(github, ['success', 'success', 'success']), false);
     for (const results of [['skipped', 'skipped'], ['success', 'skipped'], ['failure', 'success'], ['success', 'cancelled']]) {
       assert.equal(aggregateFails(github, results), true, results.join());
     }
   }
 });
-// On merge_group the route skips a test job only for DOCS_ONLY, which skips them all.
-test('the aggregate job accepts a merge queue run in which every test job skipped', () => {
-  for (const results of [['success', 'success', 'success'], ['skipped', 'skipped', 'skipped']]) {
-    assert.equal(aggregateFails(queue, results), false, results.join());
-  }
-  for (const results of [['success', 'skipped'], ['skipped', 'failure'], ['skipped', 'cancelled'], ['failure', 'success'], ['success', 'cancelled']]) {
-    assert.equal(aggregateFails(queue, results), true, results.join());
-  }
-  // A queue run cancelled before its test jobs started is not docs-only: the test jobs still
-  // pending at the cancel report cancelled, not skipped.
+// A queue run cancelled before its test jobs started fails on the cancelled jobs.
+test('the aggregate job fails a merge queue run cancelled before its test jobs started', () => {
   assert.equal(aggregateFails(queue, ['cancelled', 'cancelled', 'cancelled']), true);
 });
-// The docs-only skip relies on every queue entry passing its own run. Under HEADGREEN only the
-// head of a group must pass, so a docs-only entry there would merge the code entries ahead of it.
+// Test selection relies on every queue entry passing its own run. Under HEADGREEN only the head of
+// a group must pass, so an entry there would merge the entries ahead of it on a run that skipped
+// the jobs they affect.
 test('the merge queue requires every entry to pass, which the docs-only skip relies on', () => {
   const asf = JSON.parse(execFileSync('python3', [
     '-c', 'import json, sys, yaml; print(json.dumps(yaml.safe_load(sys.stdin)))',
@@ -562,7 +543,7 @@ test('the merge queue requires every entry to pass, which the docs-only skip rel
     .filter((rule) => rule.type === 'merge_queue');
   assert.equal(queues.length, 1);
   assert.equal(queues[0].parameters.grouping_strategy, 'ALLGREEN',
-    'bot.yml skips the tests of docs-only queue entries, which is safe only under ALLGREEN');
+    'bot.yml skips the tests a queue entry cannot affect, which is safe only under ALLGREEN');
 });
 test('the aggregate job links the fork run of bot.yml on fork PRs', () => {
   const step = ci.workflow.jobs[ci.aggregate].steps.find((item) => item.name === 'Link to fork CI');
@@ -571,87 +552,266 @@ test('the aggregate job links the fork run of bot.yml on fork PRs', () => {
   assert.ok(step.run.includes('/actions/workflows/' + ci.file + ')'));
   assert.doesNotMatch(step.run, /\$\{\{/);
 });
-// The docs-only selector, the `changes` job.
-const changesJob = ci.workflow.jobs.changes;
-const changesStep = changesJob.steps.find((item) => item.id === 'diff');
-test('the changes job runs on merge_group only', () => {
-  assert.equal(changesJob.if, "github.event_name == 'merge_group'");
-  assert.equal(changesJob.outputs.docs_only, '${{ steps.diff.outputs.docs_only }}');
-  // Expressions reach the script only through env.
-  assert.doesNotMatch(changesStep.run, /\$\{\{/);
-});
-test('the changes job excludes exactly what the push filter ignores', () => {
-  const excluded = [...changesStep.run.matchAll(/':\(([^)]*)\)([^']*)'/g)].map(([pathspec]) => pathspec);
-  assert.ok(excluded.length > 1);
-  // PyYAML reads the key `on` as the boolean true.
-  const ignored = ci.workflow.true.push.paths.filter((pattern) => pattern.startsWith('!')).map((pattern) => {
-    const glob = pattern.slice(1);
-    // GitHub's `**.md` matches at any depth; git's `**/*.md` does too, including the root.
-    if (/^\*\*\.[a-z]+$/.test(glob)) return "':(exclude,glob)**/*" + glob.slice(2) + "'";
-    // Without the glob magic a pathspec without wildcards matches that path from the root only.
-    assert.match(glob, /^[^*?[]+$/, pattern);
-    return "':(exclude)" + glob + "'";
-  });
-  assert.deepEqual(excluded, ignored);
-});
-// Runs the selector script against a local repository served over file://, as the merge queue
-// runs it against apache/hudi.
-test('the changes job reports docs_only for diffs of only docs and images', () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hudi-changes-'));
-  const env = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: path.join(tmp, 'gitconfig') };
-  const git = (...args) => execFileSync('git', [
-    '-c', 'user.name=ci', '-c', 'user.email=ci@example.com', '-c', 'init.defaultBranch=master', ...args,
-  ], { cwd: source, env, encoding: 'utf8', stdio: 'pipe' }).trim();
-  const write = (file, content = file) => {
-    fs.mkdirSync(path.dirname(path.join(source, file)), { recursive: true });
-    fs.writeFileSync(path.join(source, file), content + '\n');
+// Test selection: .github/actions/select-tests and .github/ci/scripts/select_jobs.py.
+const root = path.join(__dirname, '../../..');
+const actionDir = path.join(root, '.github/actions/select-tests');
+// Read on use, so that each test reports a missing action on its own.
+const selectAction = () => JSON.parse(execFileSync('python3', [
+  '-c', 'import json, sys, yaml; print(json.dumps(yaml.safe_load(sys.stdin)))',
+], { input: readFileSync(path.join(actionDir, 'action.yml')), encoding: 'utf8' }));
+const selectStep = () => selectAction().runs.steps.find((item) => item.id === 'select');
+const selectScript = path.join(root, '.github/ci/scripts/select_jobs.py');
+const GATE = "steps.select.outputs.run == 'true'";
+
+test('every test job selects right after checkout and gates every later step on it', () => {
+  // A hyphenated context property, such as steps.maven-cache, reads as a subtraction in JavaScript.
+  const condition = (step) => {
+    const whole = /^\s*\$\{\{([\s\S]*)\}\}\s*$/.exec(step.if);
+    return (whole ? whole[1] : step.if).replace(/\.([A-Za-z_]\w*(?:-\w+)+)/g, "['$1']");
   };
-  const source = path.join(tmp, 'apache', 'hudi.git');
-  const select = (base, head) => {
-    const work = fs.mkdtempSync(path.join(tmp, 'run-'));
-    const output = path.join(tmp, path.basename(work) + '.output');
-    const summary = path.join(tmp, path.basename(work) + '.summary');
-    execFileSync('bash', ['-c', changesStep.run], {
-      cwd: work, stdio: 'pipe', env: {
-        ...env, GITHUB_SERVER_URL: 'file://' + tmp, GITHUB_REPOSITORY: 'apache/hudi',
-        BASE_SHA: base, HEAD_SHA: head, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary,
-      },
-    });
-    return { output: readFileSync(output, 'utf8'), summary: readFileSync(summary, 'utf8') };
-  };
-  try {
-    fs.mkdirSync(source, { recursive: true });
-    git('init', '-q');
-    git('config', 'uploadpack.allowFilter', 'true');
-    git('config', 'uploadpack.allowAnySHA1InWant', 'true');
-    for (const file of ['README.md', 'notes.md', 'sub/A.java', '.gitignore']) write(file);
-    git('add', '-A');
-    git('commit', '-qm', 'base');
-    const base = git('rev-parse', 'HEAD');
-    // [case, change, whether docs-only, files the summary lists]
-    for (const [name, change, docsOnly, listed = []] of [
-      ['root README.md', () => write('README.md', 'changed'), true],
-      ['nested markdown', () => write('rfc/x/y.md'), true],
-      ['image', () => write('docs/images/arch.png'), true],
-      ['root .gitignore', () => write('.gitignore', 'changed'), true],
-      ['nested .gitignore', () => write('sub/.gitignore'), false, ['sub/.gitignore']],
-      ['yml file', () => write('docker/compose.yml'), false, ['docker/compose.yml']],
-      ['java file', () => write('sub/A.java', 'changed'), false, ['sub/A.java']],
-      ['rename of .md to .java', () => git('mv', 'notes.md', 'Notes.java'), false, ['Notes.java']],
-      ['docs and one java file', () => { write('docs/guide.md'); write('sub/A.java', 'changed'); }, false, ['sub/A.java']],
-      ['more than 50 files', () => { for (let i = 0; i < 52; i++) write('gen/F' + i + '.java'); }, false, ['(52)', 'gen/F0.java', 'gen/F7.java', '... and 2 more']],
-    ]) {
-      git('checkout', '-q', '--detach', base);
-      change();
-      git('add', '-A');
-      git('commit', '-qm', name);
-      const { output, summary } = select(base, git('rev-parse', 'HEAD'));
-      assert.equal(output, 'docs_only=' + docsOnly + '\n', name);
-      for (const text of listed) assert.ok(summary.includes(text), name + ': ' + text + ' in\n' + summary);
-      assert.doesNotMatch(summary, /\.md$|notes|guide|gen\/F[89]\.java/m, name);
+  const scopes = [];
+  for (const sparkProfile of ['spark3.5', 'spark4.2']) {
+    for (const flinkProfile of ['flink2.3', 'flink1.20']) {
+      for (const event_name of ['push', 'merge_group']) {
+        for (const outcome of ['success', 'failure']) {
+          for (const cacheHit of ['true', '']) {
+            scopes.push({
+              matrix: { sparkProfile, flinkProfile }, env: { FLINK_PROFILE: flinkProfile }, github: { event_name },
+              steps: { build: { outcome }, 'maven-cache': { outputs: { 'cache-hit': cacheHit } } },
+            });
+          }
+        }
+      }
     }
-    // A failed fetch fails the job, which leaves docs_only empty, so the test jobs run.
-    assert.throws(() => select(base, 'f'.repeat(40)));
+  }
+  const fns = { ...functions, endsWith: (text, suffix) => text.endsWith(suffix) };
+  for (const job of testJobs) {
+    const steps = ci.workflow.jobs[job].steps;
+    assert.match(steps[0].uses, /^actions\/checkout@/, job);
+    assert.deepEqual(steps[1], { name: 'Select tests', id: 'select', uses: './.github/actions/select-tests' }, job);
+    for (const step of steps.slice(2)) {
+      const name = job + ': ' + step.name;
+      assert.ok(step.if, name);
+      assert.ok(step.if.includes(GATE), name);
+      // The rest of the condition, as it was before the gate; a step that had none runs on success.
+      const rest = step.if.replace(GATE + ' && ', '').replace(' && ' + GATE, '');
+      const ungated = { ...step, if: rest === GATE ? 'true' : rest };
+      for (const scope of scopes) {
+        for (const cancelled of [false, true]) {
+          const run = (value) => evaluate(condition(step), {
+            ...scope, steps: { ...scope.steps, select: { outputs: { run: value } } }, ...fns, cancelled: () => cancelled,
+          });
+          assert.equal(run('false'), false, name);
+          assert.equal(run(''), false, name);
+          assert.equal(run('true'), evaluate(condition(ungated), { ...scope, ...fns, cancelled: () => cancelled }), name);
+        }
+      }
+    }
+  }
+});
+test('the select-tests action reads expressions only through env', () => {
+  assert.equal(selectAction().outputs.run.value, '${{ steps.select.outputs.run }}');
+  assert.deepEqual(selectStep().env, {
+    EVENT_NAME: '${{ github.event_name }}',
+    REPOSITORY: '${{ github.repository }}',
+    BASE_SHA: '${{ github.event.merge_group.base_sha }}',
+    HEAD_SHA: '${{ github.event.merge_group.head_sha }}',
+  });
+  assert.doesNotMatch(selectStep().run, /\$\{\{/);
+});
+
+function selectJobs(paths) {
+  const [skipped, reason] = execFileSync('python3', ['-B', selectScript, root], {
+    input: paths.map((item) => item + '\n').join(''), encoding: 'utf8',
+  }).split('\n');
+  return { skipped: skipped.trim().split(/ +/).filter(Boolean), reason };
+}
+function selectConstants() {
+  return JSON.parse(execFileSync('python3', ['-B', '-c', [
+    'import json, sys', 'sys.path.insert(0, sys.argv[1])', 'import select_jobs as s',
+    'print(json.dumps({"jobs": s.JOB_MODULES, "excluded": s.OTHER_MODULES_EXCLUDED,'
+      + ' "profiles": s.OTHER_MODULES_PROFILES, "extensions": s.DOCS_EXTENSIONS, "rootFiles": s.DOCS_ROOT_FILES}))',
+  ].join('\n'), path.dirname(selectScript)], { encoding: 'utf8' }));
+}
+test('select_jobs.py knows the modules of every test job', () => {
+  const constants = selectConstants();
+  assert.deepEqual(Object.keys(constants.jobs).sort(), [...testJobs].sort());
+  for (const [job, modules] of Object.entries(constants.jobs)) {
+    for (const module of modules || []) {
+      const directories = module.endsWith('/*')
+        ? fs.readdirSync(path.join(root, module.slice(0, -2))).map((entry) => path.join(module.slice(0, -2), entry))
+        : [module];
+      assert.ok(directories.some((directory) => fs.existsSync(path.join(root, directory, 'pom.xml'))), job + ': ' + module);
+    }
+  }
+  // test-common-and-other-modules tests every module but those both its test steps exclude.
+  const other = ci.workflow.jobs['test-common-and-other-modules'];
+  const exclusions = (name) => other.env[name].split(',').filter((item) => item.startsWith('!')).map((item) => item.slice(1));
+  const ft = exclusions('FT_MODULES');
+  assert.deepEqual([...constants.excluded].sort(), exclusions('UT_MODULES').filter((item) => ft.includes(item)).sort());
+  const [matrix] = other.strategy.matrix.include;
+  assert.deepEqual(constants.profiles, [matrix.sparkProfile, matrix.flinkProfile, 'hudi-platform-service']);
+  assert.match(other.steps.find((step) => step.name === 'Build Project').run, /-Phudi-platform-service /);
+  // Docs and images affect no job, as the push filter ignores them.
+  const ignored = ci.workflow.true.push.paths.filter((pattern) => pattern.startsWith('!')).map((pattern) => pattern.slice(1));
+  assert.deepEqual([...constants.extensions.map((extension) => '**' + extension), ...constants.rootFiles].sort(),
+    [...ignored].sort());
+});
+// [case, changed paths, the jobs that run, or null for every job, or [] for none]
+const spark17 = testJobs.filter((job) => job.startsWith('test-spark-java17-'));
+for (const [name, paths, runs] of [
+  ['hudi-common', ['hudi-common/src/main/java/A.java'], null],
+  ['the root pom', ['pom.xml'], null],
+  ['a script outside the modules', ['scripts/ci/test_timing_summary.py'], null],
+  ['bot.yml', ['.github/workflows/bot.yml'], null],
+  ['an action', ['.github/actions/upload-coverage/action.yml'], null],
+  ['select_jobs.py', ['.github/ci/scripts/select_jobs.py'], null],
+  ['a nested .gitignore', ['hudi-common/.gitignore'], null],
+  ['docs and images', ['README.md', 'rfc/rfc-1/arch.png', 'hudi-common/docs/a.svg', '.gitignore'], []],
+  ['another .github file', ['.github/workflows/fork_ci_status.yml', '.github/ci/scripts/test-fork-ci-status.cjs'], []],
+  ['hudi-trino, which no job builds', ['hudi-trino/src/main/java/A.java'], []],
+  // hudi-spark depends on ${hudi.spark.module}, and test-common-and-other-modules tests the shim.
+  ['the Spark 3.5 shim', ['hudi-spark-datasource/hudi-spark3.5.x/src/main/scala/A.scala'],
+    testJobs.filter((job) => !job.startsWith('test-flink-'))],
+]) {
+  test('select_jobs.py on a change of ' + name, () => {
+    const { skipped } = selectJobs(paths);
+    assert.deepEqual(skipped.sort(), runs === null ? [] : testJobs.filter((job) => !runs.includes(job)).sort());
+  });
+}
+test('select_jobs.py skips the Spark JDK 17 jobs on a change only in hudi-flink', () => {
+  const { skipped, reason } = selectJobs(['hudi-flink-datasource/hudi-flink/src/main/java/A.java']);
+  for (const job of spark17) assert.ok(skipped.includes(job), job);
+  for (const job of ['test-flink-1', 'test-flink-2', 'test-common-and-other-modules', 'validate-bundles']) {
+    assert.ok(!skipped.includes(job), job);
+  }
+  assert.equal(reason, 'changed modules: hudi-flink-datasource/hudi-flink');
+});
+test('select_jobs.py runs the SDP jobs on a change of hudi-integ-test/spark-pipelines', () => {
+  const { skipped } = selectJobs(['hudi-integ-test/spark-pipelines/test_harness.py']);
+  for (const job of ['test-spark-java17-scala-dml-2', 'test-spark-java17-scala-other-2', 'integration-tests']) {
+    assert.ok(!skipped.includes(job), job);
+  }
+});
+
+// Runs the action's step against local repositories served over file://, as the merge queue and
+// fork pushes run it against GitHub.
+test('the select-tests action skips only the jobs a change cannot affect, and runs on any error', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hudi-select-'));
+  const env = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: path.join(tmp, 'gitconfig') };
+  const git = (cwd, ...args) => execFileSync('git', [
+    '-c', 'user.name=ci', '-c', 'user.email=ci@example.com', '-c', 'init.defaultBranch=master', ...args,
+  ], { cwd, env, encoding: 'utf8', stdio: 'pipe' }).trim();
+  const upstream = path.join(tmp, 'apache', 'hudi.git');
+  const fork = path.join(tmp, 'contributor', 'hudi.git');
+  const write = (repo, file, content = file) => {
+    fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
+    fs.writeFileSync(path.join(repo, file), content + '\n');
+  };
+  const pom = (artifact, { parent = 'hudi', dependencies = [], modules = [] } = {}) => '<project>'
+    + (parent ? '<parent><groupId>org.apache.hudi</groupId><artifactId>' + parent + '</artifactId></parent>' : '')
+    + '<artifactId>' + artifact + '</artifactId>'
+    + '<modules>' + modules.map((module) => '<module>' + module + '</module>').join('') + '</modules>'
+    + '<dependencies>' + dependencies.map((dependency) => '<dependency><groupId>org.apache.hudi</groupId><artifactId>'
+      + dependency + '</artifactId></dependency>').join('') + '</dependencies></project>';
+  const commit = (repo, message, change) => {
+    change();
+    git(repo, 'add', '-A');
+    git(repo, 'commit', '-qm', message);
+    return git(repo, 'rev-parse', 'HEAD');
+  };
+  const script = selectStep().run;
+  const select = ({ event = 'merge_group', repository = 'apache/hudi', base = '', head = '', sha = head, workspace = upstream, job }) => {
+    const work = fs.mkdtempSync(path.join(tmp, 'run-'));
+    const files = { GITHUB_OUTPUT: path.join(work, 'output'), GITHUB_STEP_SUMMARY: path.join(work, 'summary') };
+    const stdout = execFileSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', script], {
+      cwd: workspace, stdio: 'pipe', env: {
+        ...env, ...files, EVENT_NAME: event, REPOSITORY: repository, BASE_SHA: base, HEAD_SHA: head,
+        GITHUB_ACTION_PATH: actionDir, GITHUB_SERVER_URL: 'file://' + tmp, GITHUB_REPOSITORY: repository,
+        GITHUB_SHA: sha, GITHUB_WORKSPACE: workspace, GITHUB_JOB: job, RUNNER_TEMP: work,
+      }, encoding: 'utf8',
+    });
+    const output = readFileSync(files.GITHUB_OUTPUT, 'utf8');
+    const summary = readFileSync(files.GITHUB_STEP_SUMMARY, 'utf8');
+    assert.match(output, /^run=(true|false)\n$/);
+    assert.equal(summary.split('\n').length, 2, summary);
+    // The log shows the summary line too.
+    assert.ok(stdout.endsWith(summary), stdout);
+    return { run: output === 'run=true\n', summary };
+  };
+  const FLINK = 'test-flink-1';
+  const SPARK = 'test-spark-java17-scala-other-1';
+  try {
+    fs.mkdirSync(upstream, { recursive: true });
+    git(upstream, 'init', '-q');
+    git(upstream, 'config', 'uploadpack.allowFilter', 'true');
+    git(upstream, 'config', 'uploadpack.allowAnySHA1InWant', 'true');
+    const base = commit(upstream, 'base', () => {
+      write(upstream, 'pom.xml', pom('hudi', { parent: '', modules: ['hudi-common', 'hudi-flink-datasource', 'hudi-spark-datasource'] }));
+      write(upstream, 'hudi-common/pom.xml', pom('hudi-common'));
+      write(upstream, 'hudi-flink-datasource/pom.xml', pom('hudi-flink-datasource', { modules: ['hudi-flink'] }));
+      write(upstream, 'hudi-flink-datasource/hudi-flink/pom.xml',
+        pom('hudi-flink', { parent: 'hudi-flink-datasource', dependencies: ['hudi-common'] }));
+      write(upstream, 'hudi-spark-datasource/pom.xml', pom('hudi-spark-datasource', { modules: ['hudi-spark'] }));
+      write(upstream, 'hudi-spark-datasource/hudi-spark/pom.xml',
+        pom('hudi-spark_${scala.binary.version}', { parent: 'hudi-spark-datasource', dependencies: ['hudi-common'] }));
+      for (const file of ['README.md', '.gitignore', 'hudi-common/src/C.java', 'hudi-flink-datasource/hudi-flink/src/F.java',
+        '.github/workflows/bot.yml', '.github/workflows/other.yml']) {
+        write(upstream, file);
+      }
+    });
+    // [case, change, whether the Flink job runs, whether the Spark job runs, text of the summary]
+    for (const [name, change, flink, spark, reason] of [
+      ['a hudi-flink change', () => write(upstream, 'hudi-flink-datasource/hudi-flink/src/F.java', 'changed'), true, false,
+        'changed modules: hudi-flink-datasource/hudi-flink'],
+      ['a hudi-common change', () => write(upstream, 'hudi-common/src/C.java', 'changed'), true, true, 'changed modules: hudi-common'],
+      ['docs and images', () => { write(upstream, 'README.md', 'changed'); write(upstream, 'docs/a.png'); }, false, false, 'only docs'],
+      ['a .github file the tests do not use', () => write(upstream, '.github/workflows/other.yml', 'changed'), false, false, 'only docs'],
+      ['bot.yml', () => write(upstream, '.github/workflows/bot.yml', 'changed'), true, true,
+        'changes outside the modules: .github/workflows/bot.yml'],
+    ]) {
+      git(upstream, 'checkout', '-q', '--detach', base);
+      const head = commit(upstream, name, change);
+      for (const [job, runs] of [[FLINK, flink], [SPARK, spark]]) {
+        const { run, summary } = select({ base, head, job });
+        assert.equal(run, runs, name + ': ' + job);
+        assert.ok(summary.includes(job + (runs ? ' runs its tests' : ' skips its tests')), summary);
+        assert.ok(summary.includes(reason), name + ': ' + summary);
+      }
+    }
+    // A failed fetch runs the job.
+    git(upstream, 'checkout', '-q', '--detach', base);
+    const failed = select({ base, head: 'f'.repeat(40), job: SPARK });
+    assert.equal(failed.run, true);
+    assert.match(failed.summary, /runs its tests \(the selection failed with exit status 128: fatal: /);
+    // Other events run every job without looking at the change.
+    for (const [event, repository] of [['pull_request', 'apache/hudi'], ['push', 'apache/hudi'],
+      ['workflow_dispatch', 'contributor/hudi'], ['pull_request', 'contributor/hudi']]) {
+      const { run, summary } = select({ event, repository, job: SPARK });
+      assert.equal(run, true, event + ' ' + repository);
+      assert.ok(summary.includes('every test job runs on ' + event + ' events of ' + repository), summary);
+    }
+
+    // A fork push compares the branch with where it left master, not with the tip of master, which
+    // here changed hudi-common since.
+    git(tmp, 'clone', '-q', upstream, fork);
+    git(fork, 'config', 'uploadpack.allowFilter', 'true');
+    git(fork, 'config', 'uploadpack.allowAnySHA1InWant', 'true');
+    git(upstream, 'checkout', '-q', '-B', 'master', base);
+    commit(upstream, 'master moves on', () => write(upstream, 'hudi-common/src/C.java', 'on master'));
+    git(fork, 'checkout', '-q', '-b', 'feature', base);
+    const branch = commit(fork, 'flink change', () => write(fork, 'hudi-flink-datasource/hudi-flink/src/F.java', 'changed'));
+    for (const [job, runs] of [[FLINK, true], [SPARK, false]]) {
+      const { run, summary } = select({ event: 'push', repository: 'contributor/hudi', sha: branch, workspace: fork, job });
+      assert.equal(run, runs, job + ': ' + summary);
+      assert.ok(summary.includes('changed modules: hudi-flink-datasource/hudi-flink'), summary);
+    }
+    // A fork branch that shares no history with master runs every job.
+    git(fork, 'checkout', '-q', '--orphan', 'unrelated');
+    const orphan = commit(fork, 'unrelated', () => write(fork, 'hudi-flink-datasource/hudi-flink/src/F.java', 'orphan'));
+    const unrelated = select({ event: 'push', repository: 'contributor/hudi', sha: orphan, workspace: fork, job: SPARK });
+    assert.equal(unrelated.run, true);
+    assert.match(unrelated.summary, /the selection failed with exit status 1: no merge base/);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
