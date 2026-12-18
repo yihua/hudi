@@ -125,7 +125,7 @@ jobs:
   # checks the patterns and runs the job.
   changes:
     name: Detect docs-only changes
-    if: github.event_name == 'merge_group'
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -169,7 +169,7 @@ jobs:
   # this job's build instead of paying for a second one. It stays listed in the catch-all
   # job's UT_MODULES/FT_MODULES exclusions so the tests are not run twice.
   test-spark-client-and-hadoop-common:
-    if: &route ${{ !cancelled() && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && github.base_ref == 'master') && !(github.event_name == 'push' && github.repository == 'apache/hudi' && github.ref != 'refs/heads/master' && !startsWith(github.ref, 'refs/heads/release-') && github.ref != 'refs/heads/branch-0.x') && needs.changes.outputs.docs_only != 'true' }}
+    if: false
     needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -264,7 +264,7 @@ jobs:
           key: ${{ steps.maven-cache.outputs.cache-primary-key }}
 
   test-utilities-streamer:
-    if: *route
+    if: false
     needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -318,7 +318,7 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
 
   test-utilities-rest-hadoop-mr-java-client:
-    if: *route
+    if: false
     needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -412,7 +412,7 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
 
   test-common-and-other-modules:
-    if: *route
+    if: false
     needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -847,7 +847,7 @@ jobs:
   # Re-measure before the next rebalance instead of moving packages on guesswork: these
   # numbers are one run of one branch and they drift as suites are added.
   test-spark-java17-ut-functional:
-    if: *route
+    if: false
     needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -915,7 +915,7 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
 
   test-spark-java17-ut-other:
-    if: *route
+    if: false
     needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -995,7 +995,7 @@ jobs:
           key: ${{ steps.maven-cache.outputs.cache-primary-key }}
 
   test-spark-java17-ut-fat-and-ftc:
-    if: *route
+    if: false
     needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -1066,7 +1066,7 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
 
   test-spark-java17-fta:
-    if: *route
+    if: false
     needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -1130,7 +1130,7 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
 
   test-spark-java17-ftb:
-    if: *route
+    if: false
     needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -1198,7 +1198,7 @@ jobs:
 
   # sharedSession + parallel: this shard holds only HoodieSparkSqlTestBase suites, which share one SparkContext and run two at a time
   test-spark-java17-scala-dml-1:
-    if: *route
+    if: false
     needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -1270,7 +1270,7 @@ jobs:
 
   # sharedSession + parallel: this shard holds only HoodieSparkSqlTestBase suites, which share one SparkContext and run two at a time
   test-spark-java17-scala-dml-2:
-    if: *route
+    if: false
     needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -1384,7 +1384,7 @@ jobs:
 
   # sharedSession + parallel: this shard holds only HoodieSparkSqlTestBase suites, which share one SparkContext and run two at a time
   test-spark-java17-scala-other-1:
-    if: *route
+    if: false
     needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -1456,7 +1456,7 @@ jobs:
 
   # sharedSession + parallel: the HoodieSparkSqlTestBase suites of these packages (tag SharedSessionSuite) share one SparkContext and run two at a time; the other suites of the same packages run in test-spark-java17-ftb
   test-spark-java17-scala-other-2:
-    if: *route
+    if: false
     needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -1602,7 +1602,7 @@ jobs:
 #          mvn test -Punit-tests -Djava17 -Djava.version=17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -pl hudi-examples/hudi-examples-spark $MVN_ARGS
 
   test-flink-1:
-    if: *route
+    if: false
     needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -1690,7 +1690,7 @@ jobs:
           key: ${{ steps.maven-cache.outputs.cache-primary-key }}
 
   test-flink-2:
-    if: *route
+    if: false
     needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -1797,7 +1797,7 @@ jobs:
 #          ./packaging/bundle-validation/run_docker_java17.sh
 
   validate-bundles:
-    if: *route
+    if: false
     needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -1895,7 +1895,7 @@ jobs:
           ./packaging/bundle-validation/ci_run.sh hudi_docker_java17 $HUDI_VERSION openjdk17
 
   validate-bundle-spark4:
-    if: *route
+    if: false
     needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -2013,7 +2013,7 @@ jobs:
 #          ./packaging/bundle-validation/ci_run.sh hudi_docker_java17 $HUDI_VERSION openjdk17
 
   integration-tests:
-    if: *route
+    if: ${{ !cancelled() }}
     needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -2032,6 +2032,9 @@ jobs:
       IT_MODULES: hudi-cli,hudi-integ-test,hudi-aws,hudi-azure,packaging/hudi-gcp-bundle
     steps:
       - uses: actions/checkout@v5
+      - name: Start disk sampler (experiment)
+        run: |
+          nohup bash -c 'while true; do df --output=avail -BG / | tail -1 | tr -dc 0-9; echo; sleep 10; done' > /tmp/df-avail.log 2>&1 &
       - name: Set up JDK 11
         uses: actions/setup-java@v5
         with:
@@ -2118,6 +2121,11 @@ jobs:
         with:
           flags: integration-tests
           token: ${{ secrets.CODECOV_TOKEN }}
+      - name: Disk usage peak (experiment)
+        if: always()
+        run: |
+          sort -n /tmp/df-avail.log | head -1 | sed 's/^/min avail GB: /'
+          tail -3 /tmp/df-avail.log
 
   # [CI-TRIM] to revisit for CI improvement
 #  integration-tests-hive-sync:
@@ -2251,7 +2259,7 @@ jobs:
   java-ci-result:
     name: Java CI result
     runs-on: ubuntu-24.04
-    if: ${{ always() && !(github.event_name == 'push' && github.repository == 'apache/hudi' && github.ref != 'refs/heads/master' && !startsWith(github.ref, 'refs/heads/release-') && github.ref != 'refs/heads/branch-0.x') }}
+    if: false
     permissions: {}
     needs:
       - test-spark-client-and-hadoop-common
