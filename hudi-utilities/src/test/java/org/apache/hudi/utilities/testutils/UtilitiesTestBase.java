@@ -65,6 +65,8 @@ import org.apache.hadoop.fs.FileSystem;
 import org.apache.hadoop.fs.Path;
 import org.apache.hadoop.hdfs.MiniDFSCluster;
 import org.apache.hadoop.hive.conf.HiveConf;
+import org.apache.hadoop.hive.metastore.HiveMetaStoreClient;
+import org.apache.hadoop.hive.metastore.IMetaStoreClient;
 import org.apache.hadoop.hive.ql.exec.vector.ColumnVector;
 import org.apache.hadoop.hive.ql.exec.vector.VectorizedRowBatch;
 import org.apache.hive.service.server.HiveServer2;
@@ -122,6 +124,8 @@ public class UtilitiesTestBase {
   protected static MiniDFSCluster dfsCluster;
   protected static HiveServer2 hiveServer;
   protected static HiveTestService hiveTestService;
+  // Started by the first test class in this JVM that needs Hive and shared by the later ones.
+  private static HiveTestService sharedHiveTestService;
   protected static ZookeeperTestService zookeeperTestService;
   private static final ObjectMapper MAPPER = new ObjectMapper();
 
@@ -166,10 +170,8 @@ public class UtilitiesTestBase {
 
     hadoopConf.set("hive.exec.scratchdir", basePath + "/.tmp/hive");
     if (needsHive) {
-      // a free HiveServer2 port instead of HiveTestService's fixed default, so concurrent test JVMs do not collide
-      hadoopConf.setInt(HiveConf.ConfVars.HIVE_SERVER2_THRIFT_PORT.varname, NetworkTestUtils.nextFreePort());
-      hiveTestService = new HiveTestService(hadoopConf);
-      hiveServer = hiveTestService.start();
+      hiveTestService = startOrResetSharedHive();
+      hiveServer = hiveTestService.getHiveServer();
       clearHiveDb(basePath + "/dummy" + System.currentTimeMillis());
     }
 
@@ -207,25 +209,9 @@ public class UtilitiesTestBase {
       failedReleases.add("JSC");
     }
 
-    try {
-      if (hiveServer != null) {
-        hiveServer.stop();
-        hiveServer = null;
-      }
-    } catch (Exception e) {
-      e.printStackTrace();
-      failedReleases.add("HiveServer");
-    }
-
-    try {
-      if (hiveTestService != null) {
-        hiveTestService.stop();
-        hiveTestService = null;
-      }
-    } catch (Exception e) {
-      e.printStackTrace();
-      failedReleases.add("HiveTestService");
-    }
+    // The Hive services stay up for the next test class in this JVM.
+    hiveServer = null;
+    hiveTestService = null;
 
     try {
       if (fs != null) {
@@ -286,6 +272,36 @@ public class UtilitiesTestBase {
     conf.put("spark.hadoop.mapred.output.compress", "true");
     conf.put("spark.ui.enable", "false");
     return conf;
+  }
+
+  /**
+   * Starts the JVM-wide Hive services on first use. Later calls drop every database and table left by earlier
+   * test classes, so each class starts from an empty metastore.
+   */
+  private static synchronized HiveTestService startOrResetSharedHive() throws Exception {
+    if (sharedHiveTestService == null) {
+      // a free HiveServer2 port instead of HiveTestService's fixed default, so concurrent test JVMs do not collide
+      hadoopConf.setInt(HiveConf.ConfVars.HIVE_SERVER2_THRIFT_PORT.varname, NetworkTestUtils.nextFreePort());
+      HiveTestService service = new HiveTestService(hadoopConf);
+      service.start();
+      sharedHiveTestService = service;
+    } else {
+      IMetaStoreClient client = new HiveMetaStoreClient(sharedHiveTestService.getHiveConf());
+      try {
+        for (String database : client.getAllDatabases()) {
+          if ("default".equals(database)) {
+            for (String table : client.getAllTables(database)) {
+              client.dropTable(database, table, true, true);
+            }
+          } else {
+            client.dropDatabase(database, true, true, true);
+          }
+        }
+      } finally {
+        client.close();
+      }
+    }
+    return sharedHiveTestService;
   }
 
   /**
