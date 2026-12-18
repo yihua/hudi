@@ -821,6 +821,15 @@ test('the select-tests action skips only the jobs a change cannot affect, and ru
   }
 });
 
+// The merge queue uploads no coverage, so it runs the tests without the JaCoCo agent; every other run keeps it.
+test('test steps skip JaCoCo on merge_group only', () => {
+  const raw = readFileSync(path.join(__dirname, '../../workflows/bot.yml'), 'utf8');
+  assert.doesNotMatch(raw, /-Djacoco\.skip=(?!\$JACOCO_SKIP\b)/);
+  assert.ok((raw.match(/-Djacoco\.skip=\$JACOCO_SKIP\b/g) || []).length > 10);
+  for (const github of [queue, forkPush, upstreamPr, context({ event_name: 'schedule' })]) {
+    assert.equal(interpolate(ci.workflow.env.JACOCO_SKIP, { github }), github.event_name === 'merge_group');
+  }
+});
 test('the nightly schedule targets apache/hudi master', () => {
   assert.deepEqual(ci.workflow.true.schedule.map((entry) => typeof entry.cron), ['string']);
 });
