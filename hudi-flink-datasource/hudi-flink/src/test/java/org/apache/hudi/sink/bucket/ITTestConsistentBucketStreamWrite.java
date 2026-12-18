@@ -54,6 +54,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -142,8 +143,9 @@ public class ITTestConsistentBucketStreamWrite extends TestLogger {
     execEnv.getConfig().disableObjectReuse();
     execEnv.setParallelism(4);
     // set up checkpoint interval
-    execEnv.enableCheckpointing(4000, CheckpointingMode.EXACTLY_ONCE);
+    execEnv.enableCheckpointing(500, CheckpointingMode.EXACTLY_ONCE);
     execEnv.getCheckpointConfig().setMaxConcurrentCheckpoints(1);
+    execEnv.getCheckpointConfig().setMinPauseBetweenCheckpoints(500);
 
     // Read from file source
     RowType rowType =
@@ -174,7 +176,8 @@ public class ITTestConsistentBucketStreamWrite extends TestLogger {
     JobClient client = execEnv.executeAsync(jobName);
     if (client.getJobStatus().get() != JobStatus.FAILED) {
       try {
-        TimeUnit.SECONDS.sleep(30);
+        client.getJobExecutionResult().get(30, TimeUnit.SECONDS);
+      } catch (TimeoutException e) {
         client.cancel();
       } catch (Throwable var1) {
         // ignored

@@ -78,7 +78,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.concurrent.TimeUnit;
 
 import static org.apache.hudi.config.HoodieClusteringConfig.PLAN_STRATEGY_SORT_COLUMNS;
 import static org.apache.hudi.config.HoodieWriteConfig.AVRO_SCHEMA_VALIDATE_ENABLE;
@@ -287,8 +286,9 @@ public class ITTestDataStreamWrite extends TestLogger {
     execEnv.getConfig().disableObjectReuse();
     execEnv.setParallelism(4);
     // set up checkpoint interval
-    execEnv.enableCheckpointing(4000, CheckpointingMode.EXACTLY_ONCE);
+    execEnv.enableCheckpointing(500, CheckpointingMode.EXACTLY_ONCE);
     execEnv.getCheckpointConfig().setMaxConcurrentCheckpoints(1);
+    execEnv.getCheckpointConfig().setMinPauseBetweenCheckpoints(500);
 
     // Read from file source
     RowType rowType =
@@ -337,8 +337,9 @@ public class ITTestDataStreamWrite extends TestLogger {
     execEnv.getConfig().disableObjectReuse();
     execEnv.setParallelism(4);
     // set up checkpoint interval
-    execEnv.enableCheckpointing(4000, CheckpointingMode.EXACTLY_ONCE);
+    execEnv.enableCheckpointing(500, CheckpointingMode.EXACTLY_ONCE);
     execEnv.getCheckpointConfig().setMaxConcurrentCheckpoints(1);
+    execEnv.getCheckpointConfig().setMinPauseBetweenCheckpoints(500);
 
     // Read from file source
     RowType rowType =
@@ -378,8 +379,9 @@ public class ITTestDataStreamWrite extends TestLogger {
     execEnv.getConfig().disableObjectReuse();
     execEnv.setParallelism(1);
     // set up checkpoint interval
-    execEnv.enableCheckpointing(4000, CheckpointingMode.EXACTLY_ONCE);
+    execEnv.enableCheckpointing(500, CheckpointingMode.EXACTLY_ONCE);
     execEnv.getCheckpointConfig().setMaxConcurrentCheckpoints(1);
+    execEnv.getCheckpointConfig().setMinPauseBetweenCheckpoints(500);
     Configuration conf = TestConfigurations.getDefaultConf(tempFile.toURI().toString());
     conf.set(FlinkOptions.TABLE_NAME, "t1");
     conf.set(FlinkOptions.TABLE_TYPE, "MERGE_ON_READ");
@@ -408,7 +410,6 @@ public class ITTestDataStreamWrite extends TestLogger {
     DataStream<RowData> rowDataDataStream = builder.source(execEnv);
     List<RowData> result = new ArrayList<>();
     rowDataDataStream.executeAndCollect().forEachRemaining(result::add);
-    TimeUnit.SECONDS.sleep(2);//sleep 2 second for collect data
     TestData.assertRowDataEquals(result, TestData.dataSetInsert(5, 6));
   }
 
@@ -420,8 +421,9 @@ public class ITTestDataStreamWrite extends TestLogger {
     execEnv.getConfig().disableObjectReuse();
     execEnv.setParallelism(4);
     // set up checkpoint interval
-    execEnv.enableCheckpointing(4000, CheckpointingMode.EXACTLY_ONCE);
+    execEnv.enableCheckpointing(500, CheckpointingMode.EXACTLY_ONCE);
     execEnv.getCheckpointConfig().setMaxConcurrentCheckpoints(1);
+    execEnv.getCheckpointConfig().setMinPauseBetweenCheckpoints(500);
 
     options.put(FlinkOptions.PATH.key(), tempFile.toURI().toString());
     options.put(FlinkOptions.SOURCE_AVRO_SCHEMA_PATH.key(), Objects.requireNonNull(Thread.currentThread().getContextClassLoader().getResource("test_read_schema.avsc")).toString());
@@ -475,8 +477,9 @@ public class ITTestDataStreamWrite extends TestLogger {
     execEnv.getConfig().disableObjectReuse();
     execEnv.setParallelism(1);
     // set up checkpoint interval
-    execEnv.enableCheckpointing(4000, CheckpointingMode.EXACTLY_ONCE);
+    execEnv.enableCheckpointing(500, CheckpointingMode.EXACTLY_ONCE);
     execEnv.getCheckpointConfig().setMaxConcurrentCheckpoints(1);
+    execEnv.getCheckpointConfig().setMinPauseBetweenCheckpoints(500);
 
     // create table dir
     final String dbName = DEFAULT_DATABASE.defaultValue();
@@ -519,7 +522,6 @@ public class ITTestDataStreamWrite extends TestLogger {
     DataStream<RowData> rowDataDataStream = builder.source(execEnv);
     List<RowData> result = new ArrayList<>();
     rowDataDataStream.executeAndCollect().forEachRemaining(result::add);
-    TimeUnit.SECONDS.sleep(2);//sleep 2 second for collect data
     TestData.assertRowDataEquals(result, TestData.dataSetInsert(5, 6));
   }
 
@@ -530,8 +532,9 @@ public class ITTestDataStreamWrite extends TestLogger {
     execEnv.getConfig().disableObjectReuse();
     execEnv.setParallelism(4);
     // set up checkpoint interval
-    execEnv.enableCheckpointing(4000, CheckpointingMode.EXACTLY_ONCE);
+    execEnv.enableCheckpointing(500, CheckpointingMode.EXACTLY_ONCE);
     execEnv.getCheckpointConfig().setMaxConcurrentCheckpoints(1);
+    execEnv.getCheckpointConfig().setMinPauseBetweenCheckpoints(500);
 
     options.put(FlinkOptions.PATH.key(), tempFile.toURI().toString());
     options.put(FlinkOptions.SOURCE_AVRO_SCHEMA_PATH.key(), Objects.requireNonNull(Thread.currentThread().getContextClassLoader().getResource("test_read_schema.avsc")).toString());

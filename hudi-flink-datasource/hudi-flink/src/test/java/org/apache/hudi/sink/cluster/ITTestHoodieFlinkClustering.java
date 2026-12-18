@@ -125,9 +125,6 @@ public class ITTestHoodieFlinkClustering {
     tableEnv.executeSql(hoodieTableDDL);
     tableEnv.executeSql(TestSQL.INSERT_T1).await();
 
-    // wait for the asynchronous commit to finish
-    TimeUnit.SECONDS.sleep(3);
-
     // Make configuration and setAvroSchema.
     StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
     FlinkClusteringConfig cfg = new FlinkClusteringConfig();
@@ -224,9 +221,6 @@ public class ITTestHoodieFlinkClustering {
     tableEnv.executeSql(hoodieTableDDL);
     tableEnv.executeSql(TestSQL.INSERT_T1).await();
 
-    // wait for the asynchronous commit to finish
-    TimeUnit.SECONDS.sleep(3);
-
     // Make configuration and setAvroSchema.
     FlinkClusteringConfig cfg = new FlinkClusteringConfig();
     cfg.path = tempFile.getAbsolutePath();
@@ -259,9 +253,6 @@ public class ITTestHoodieFlinkClustering {
     String hoodieTableDDL = TestConfigurations.getCreateHoodieTableDDL("t1", options);
     tableEnv.executeSql(hoodieTableDDL);
     tableEnv.executeSql(TestSQL.INSERT_T1).await();
-
-    // wait for the asynchronous commit to finish
-    TimeUnit.SECONDS.sleep(3);
 
     // Make configuration and setAvroSchema.
     StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
@@ -297,8 +288,6 @@ public class ITTestHoodieFlinkClustering {
       assertFalse(clusteringInstantTime.isPresent(), "1 delta commit, the clustering plan should not be scheduled");
 
       tableEnv.executeSql(TestSQL.INSERT_T1).await();
-      // wait for the asynchronous commit to finish
-      TimeUnit.SECONDS.sleep(3);
 
       clusteringInstantTime = writeClient.scheduleClustering(Option.empty());
 
@@ -324,9 +313,6 @@ public class ITTestHoodieFlinkClustering {
     tableEnv.executeSql(hoodieTableDDL);
     tableEnv.executeSql(TestSQL.INSERT_T1).await();
     tableEnv.executeSql(TestSQL.INSERT_T1).await();
-
-    // wait for the asynchronous commit to finish
-    TimeUnit.SECONDS.sleep(3);
 
     // Make configuration and setAvroSchema.
     StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
@@ -412,8 +398,6 @@ public class ITTestHoodieFlinkClustering {
       env.execute("flink_hudi_clustering");
 
       tableEnv.executeSql(TestSQL.INSERT_T1).await();
-      // wait for the asynchronous commit to finish
-      TimeUnit.SECONDS.sleep(3);
 
       // archive the first commit, retain the second commit before the inflight cluster commit
       writeClient.archive();
@@ -522,9 +506,6 @@ public class ITTestHoodieFlinkClustering {
         + "('id7','Bob',44,TIMESTAMP '1970-01-01 00:00:07.100001','par4'),\n"
         + "('id8','Han',56,TIMESTAMP '1970-01-01 00:00:08.100001','par4')";
     tableEnv.executeSql(insertSql).await();
-
-    // wait for the asynchronous commit to finish
-    TimeUnit.SECONDS.sleep(3);
 
     runCluster(rowType);
 

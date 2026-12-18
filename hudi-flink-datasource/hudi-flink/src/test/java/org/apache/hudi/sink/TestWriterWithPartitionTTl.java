@@ -33,6 +33,8 @@ import org.apache.hudi.utils.TestData;
 import org.apache.flink.configuration.Configuration;
 import org.junit.jupiter.api.Test;
 
+import java.util.concurrent.TimeUnit;
+
 import static org.apache.hudi.common.table.timeline.HoodieInstantTimeGenerator.fixInstantTimeCompatibility;
 import static org.apache.hudi.common.table.timeline.HoodieInstantTimeGenerator.instantTimePlusMillis;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -72,6 +74,9 @@ public class TestWriterWithPartitionTTl extends TestWriteBase {
         .assertNextEvent()
         .checkpointComplete(1)
         .end();
+
+    // par1 expires once its last commit is older than the 1 s test TTL
+    TimeUnit.MILLISECONDS.sleep(1100);
 
     preparePipeline(conf)
         .consume(TestData.DATA_SET_PART2)

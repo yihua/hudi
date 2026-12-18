@@ -82,7 +82,8 @@ public class ITTestDynamicBucketStreamWrite {
     streamTableEnv.getConfig().getConfiguration()
         .set(ExecutionConfigOptions.TABLE_EXEC_RESOURCE_DEFAULT_PARALLELISM, 4);
     Configuration execConf = streamTableEnv.getConfig().getConfiguration();
-    execConf.setString("execution.checkpointing.interval", "2s");
+    execConf.setString("execution.checkpointing.interval", "500ms");
+    execConf.setString("execution.checkpointing.min-pause", "500ms");
     execConf.setString("restart-strategy", "fixed-delay");
     execConf.setString("restart-strategy.fixed-delay.attempts", "0");
 

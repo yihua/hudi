@@ -52,6 +52,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * Integration test for Flink Hoodie stream V2 sink.
@@ -109,8 +110,9 @@ public class ITTestDataStreamV2Write {
     execEnv.getConfig().disableObjectReuse();
     execEnv.setParallelism(4);
     // set up checkpoint interval
-    execEnv.enableCheckpointing(4000, CheckpointingMode.EXACTLY_ONCE);
+    execEnv.enableCheckpointing(500, CheckpointingMode.EXACTLY_ONCE);
     execEnv.getCheckpointConfig().setMaxConcurrentCheckpoints(1);
+    execEnv.getCheckpointConfig().setMinPauseBetweenCheckpoints(500);
 
     // Read from file source
     RowType rowType =
@@ -145,7 +147,9 @@ public class ITTestDataStreamV2Write {
       JobClient client = execEnv.executeAsync(jobName);
       if (client.getJobStatus().get() != JobStatus.FAILED) {
         try {
-          TimeUnit.SECONDS.sleep(35); // wait long enough for the compaction to finish
+          // wait long enough for the compaction to finish
+          client.getJobExecutionResult().get(35, TimeUnit.SECONDS);
+        } catch (TimeoutException e) {
           client.cancel();
         } catch (Throwable var1) {
           // ignored

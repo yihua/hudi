@@ -18,6 +18,7 @@
 
 package org.apache.hudi.utils;
 
+import org.apache.hudi.common.config.HoodieTimeGeneratorConfig;
 import org.apache.hudi.common.model.HoodieRecord;
 import org.apache.hudi.configuration.FlinkOptions;
 import org.apache.hudi.streamer.FlinkStreamerConfig;
@@ -50,6 +51,13 @@ import java.util.stream.Collectors;
  */
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
 public class TestConfigurations {
+
+  /**
+   * The tests write from a single JVM, where instant times are strictly increasing without waiting out
+   * the clock skew between hosts, so the time generator waits 1 ms instead of the default 200 ms.
+   */
+  public static final String MAX_EXPECTED_CLOCK_SKEW_MS = HoodieTimeGeneratorConfig.MAX_EXPECTED_CLOCK_SKEW_MS.key();
+  public static final String TEST_CLOCK_SKEW_MS = "1";
 
   public static final DataType ROW_DATA_TYPE = DataTypes.ROW(
           DataTypes.FIELD("uuid", DataTypes.VARCHAR(20)),// record key
@@ -261,6 +269,9 @@ public class TestConfigurations {
         + "  'connector' = '").append(connector).append("'");
     options.forEach((k, v) -> builder.append(",\n")
         .append("  '").append(k).append("' = '").append(v).append("'"));
+    if ("hudi".equals(connector) && !options.containsKey(MAX_EXPECTED_CLOCK_SKEW_MS)) {
+      builder.append(",\n  '").append(MAX_EXPECTED_CLOCK_SKEW_MS).append("' = '").append(TEST_CLOCK_SKEW_MS).append("'");
+    }
     builder.append("\n)");
     return builder.toString();
   }
@@ -377,6 +388,7 @@ public class TestConfigurations {
             .getContextClassLoader().getResource("test_read_schema.avsc")).toString());
     conf.set(FlinkOptions.TABLE_NAME, "TestHoodieTable");
     conf.set(FlinkOptions.PARTITION_PATH_FIELD, "partition");
+    conf.setString(MAX_EXPECTED_CLOCK_SKEW_MS, TEST_CLOCK_SKEW_MS);
     return conf;
   }
 
@@ -388,6 +400,7 @@ public class TestConfigurations {
     conf.set(FlinkOptions.SOURCE_AVRO_SCHEMA, HoodieSchemaConverter.convertToSchema(dataType.getLogicalType()).toString());
     conf.set(FlinkOptions.TABLE_NAME, "TestHoodieTable");
     conf.set(FlinkOptions.PARTITION_PATH_FIELD, "partition");
+    conf.setString(MAX_EXPECTED_CLOCK_SKEW_MS, TEST_CLOCK_SKEW_MS);
     return conf;
   }
 

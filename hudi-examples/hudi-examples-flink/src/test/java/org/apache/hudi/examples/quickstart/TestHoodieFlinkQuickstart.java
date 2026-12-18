@@ -20,6 +20,7 @@ package org.apache.hudi.examples.quickstart;
 
 import org.apache.hudi.common.model.HoodieTableType;
 
+import org.apache.flink.configuration.Configuration;
 import org.apache.flink.test.util.AbstractTestBase;
 import org.apache.flink.types.Row;
 import org.junit.jupiter.api.BeforeEach;
@@ -46,6 +47,12 @@ public class TestHoodieFlinkQuickstart extends AbstractTestBase {
   @BeforeEach
   void beforeEach() {
     flinkQuickstart.initEnv();
+    Configuration execConf = flinkQuickstart.getTableEnvironment().getConfig().getConfiguration();
+    execConf.setString("execution.checkpointing.interval", "500ms");
+    // a batch the continuous file source emits once a checkpoint completes lands in the next checkpoint
+    execConf.setString("execution.checkpointing.min-pause", "500ms");
+    // each streaming query reads the rows of the latest commit
+    flinkQuickstart.setExpectedRowNum(TestQuickstartData.DATA_SET_SOURCE_INSERT_LATEST_COMMIT.size());
   }
 
   @TempDir

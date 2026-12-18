@@ -62,7 +62,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
 import static org.apache.hudi.common.testutils.HoodieTestUtils.INSTANT_FILE_NAME_GENERATOR;
@@ -141,13 +140,10 @@ public class ITTestBucketStreamWrite {
     String hoodieTableDDL = TestConfigurations.getCreateHoodieTableDDL("t1", options);
     tableEnv.executeSql(hoodieTableDDL);
     tableEnv.executeSql(TestSQL.INSERT_T1).await();
-    TimeUnit.SECONDS.sleep(3);
 
     tableEnv.executeSql(TestSQL.INSERT_T1).await();
-    TimeUnit.SECONDS.sleep(3);
 
     tableEnv.executeSql(TestSQL.INSERT_T1).await();
-    TimeUnit.SECONDS.sleep(3);
 
     HoodieTableMetaClient metaClient = HoodieTestUtils.createMetaClient(tablePath);
     HoodieTimeline commitsTimeline = metaClient.getActiveTimeline().getCommitsTimeline();
@@ -254,8 +250,5 @@ public class ITTestBucketStreamWrite {
     String hoodieTableDDL = TestConfigurations.getCreateHoodieTableDDL("t1", options);
     tableEnv.executeSql(hoodieTableDDL);
     tableEnv.executeSql(TestSQL.INSERT_T1).await();
-
-    // wait for the asynchronous commit to finish
-    TimeUnit.SECONDS.sleep(3);
   }
 }

@@ -53,7 +53,6 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.File;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
 
 public class ITTestFlinkConsistentHashingClustering {
 
@@ -124,7 +123,6 @@ public class ITTestFlinkConsistentHashingClustering {
     String hoodieTableDDL = TestConfigurations.getCreateHoodieTableDDL("t1", options, false, "");
     tableEnv.executeSql(hoodieTableDDL);
     tableEnv.executeSql(TestSQL.INSERT_T1).await();
-    TimeUnit.SECONDS.sleep(3);
 
     // Validate the insertion
     TestData.checkWrittenDataMOR(tempFile, EXPECTED_AFTER_INITIAL_INSERT, 0);

@@ -202,7 +202,7 @@ public class TestUtils {
       if (condition.getAsBoolean()) {
         return true;
       }
-      TimeUnit.SECONDS.sleep(1);
+      TimeUnit.MILLISECONDS.sleep(100);
     }
     return false;
   }

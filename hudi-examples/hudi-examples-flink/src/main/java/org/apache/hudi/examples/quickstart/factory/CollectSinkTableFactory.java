@@ -59,6 +59,15 @@ public class CollectSinkTableFactory implements DynamicTableSinkFactory {
   // global results to collect and query
   public static final Map<Integer, List<Row>> RESULT = new HashMap<>();
 
+  /**
+   * Returns the number of rows the sink tasks collected so far.
+   */
+  public static int collectedRowNum() {
+    synchronized (CollectSinkTableFactory.class) {
+      return RESULT.values().stream().mapToInt(List::size).sum();
+    }
+  }
+
   @Override
   public DynamicTableSink createDynamicTableSink(Context context) {
     FactoryUtil.TableFactoryHelper helper = FactoryUtil.createTableFactoryHelper(this, context);
