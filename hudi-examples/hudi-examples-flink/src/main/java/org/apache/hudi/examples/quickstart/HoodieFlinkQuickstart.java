@@ -27,6 +27,7 @@ import org.apache.hudi.examples.quickstart.utils.QuickstartConfigurations;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import lombok.Setter;
 import org.apache.flink.configuration.Configuration;
 import org.apache.flink.core.execution.JobClient;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
@@ -60,6 +61,10 @@ public final class HoodieFlinkQuickstart {
   private TableEnvironment tableEnvironment = null;
 
   private String tableName;
+
+  // The number of rows a streaming query waits for before it stops; a non-positive value reads for the whole timeout.
+  @Setter(AccessLevel.PACKAGE)
+  private int expectedRowNum = -1;
 
   public static HoodieFlinkQuickstart instance() {
     return new HoodieFlinkQuickstart();
@@ -188,7 +193,7 @@ public final class HoodieFlinkQuickstart {
   List<Row> queryData() throws InterruptedException, TableNotExistException {
     // query data
     // reading from the latest commit instance.
-    return execSelectSql(tableEnvironment, String.format("select * from %s", tableName), 10);
+    return execSelectSql(tableEnvironment, String.format("select * from %s", tableName), 10, null, expectedRowNum);
   }
 
   @Nonnull List<Row> updateData() throws InterruptedException, TableNotExistException {
@@ -215,6 +220,11 @@ public final class HoodieFlinkQuickstart {
 
   public static List<Row> execSelectSql(TableEnvironment tEnv, String select, long timeout, String sourceTable)
       throws InterruptedException, TableNotExistException {
+    return execSelectSql(tEnv, select, timeout, sourceTable, -1);
+  }
+
+  private static List<Row> execSelectSql(TableEnvironment tEnv, String select, long timeout, String sourceTable, int expectedNum)
+      throws InterruptedException, TableNotExistException {
     final String sinkDDL;
     if (sourceTable != null) {
       // use the source table schema as the sink schema if the source table was specified, .
@@ -227,16 +237,24 @@ public final class HoodieFlinkQuickstart {
     } else {
       sinkDDL = QuickstartConfigurations.getCollectSinkDDL("sink");
     }
-    return execSelectSql(tEnv, select, sinkDDL, timeout);
+    return execSelectSql(tEnv, select, sinkDDL, timeout, expectedNum);
   }
 
   public static List<Row> execSelectSql(TableEnvironment tEnv, String select, String sinkDDL, long timeout)
       throws InterruptedException {
+    return execSelectSql(tEnv, select, sinkDDL, timeout, -1);
+  }
+
+  private static List<Row> execSelectSql(TableEnvironment tEnv, String select, String sinkDDL, long timeout, int expectedNum)
+      throws InterruptedException {
     tEnv.executeSql("DROP TABLE IF EXISTS sink");
     tEnv.executeSql(sinkDDL);
     TableResult tableResult = tEnv.executeSql("insert into sink " + select);
-    // wait for the timeout then cancels the job
-    TimeUnit.SECONDS.sleep(timeout);
+    // wait for the timeout, or until the expected number of rows arrived, then cancels the job
+    long deadline = System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(timeout);
+    while (System.currentTimeMillis() < deadline && (expectedNum <= 0 || CollectSinkTableFactory.collectedRowNum() < expectedNum)) {
+      TimeUnit.MILLISECONDS.sleep(100);
+    }
     tableResult.getJobClient().ifPresent(JobClient::cancel);
     tEnv.executeSql("DROP TABLE IF EXISTS sink");
     return CollectSinkTableFactory.RESULT.values().stream()

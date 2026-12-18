@@ -172,7 +172,9 @@ public class ITTestHoodieDataSource {
     streamTableEnv.getConfig().getConfiguration()
         .set(ExecutionConfigOptions.TABLE_EXEC_RESOURCE_DEFAULT_PARALLELISM, 4);
     Configuration execConf = streamTableEnv.getConfig().getConfiguration();
-    execConf.setString("execution.checkpointing.interval", "2s");
+    execConf.setString("execution.checkpointing.interval", "500ms");
+    // a batch the continuous file source emits once a checkpoint completes lands in the next checkpoint
+    execConf.setString("execution.checkpointing.min-pause", "500ms");
     // configure not to retry after failure
     execConf.setString("restart-strategy", "fixed-delay");
     execConf.setString("restart-strategy.fixed-delay.attempts", "0");
@@ -465,8 +467,6 @@ public class ITTestHoodieDataSource {
     String insertInto = "insert into t1 select * from source";
     execInsertSql(streamTableEnv, insertInto);
 
-    // give some buffer time for finishing the async compaction tasks
-    TimeUnit.SECONDS.sleep(5);
     List<Row> rows = CollectionUtil.iterableToList(
         () -> streamTableEnv.sqlQuery("select * from t1").execute().collect());
 
@@ -4679,8 +4679,12 @@ public class ITTestHoodieDataSource {
 
   private List<Row> execSelectSql(TableEnvironment tEnv, String select, long timeout) throws InterruptedException {
     TableResult tableResult = submitSelectSql(tEnv, select, getCollectSinkDDL("sink"));
-    TimeUnit.SECONDS.sleep(timeout);
-    // wait for the timeout then cancels the job
+    // wait for a bounded read to finish, or for the timeout, then cancel the job
+    try {
+      tableResult.await(timeout, TimeUnit.SECONDS);
+    } catch (TimeoutException | ExecutionException ex) {
+      // ignored
+    }
     tableResult.getJobClient().ifPresent(JobClient::cancel);
     tEnv.executeSql("DROP TABLE IF EXISTS sink");
     return CollectSinkTableFactory.RESULT.values().stream()

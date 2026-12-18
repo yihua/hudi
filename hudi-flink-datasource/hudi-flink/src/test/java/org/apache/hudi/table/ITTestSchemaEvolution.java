@@ -68,19 +68,21 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import java.util.stream.Collectors;
 
 import static org.apache.hudi.common.schema.internal.action.TableChange.ColumnPositionChange.ColumnPositionType.AFTER;
 import static org.apache.hudi.common.schema.internal.action.TableChange.ColumnPositionChange.ColumnPositionType.BEFORE;
 import static org.apache.hudi.common.testutils.HoodieTestUtils.INSTANT_GENERATOR;
+import static org.apache.hudi.utils.TestConfigurations.MAX_EXPECTED_CLOCK_SKEW_MS;
 import static org.apache.hudi.utils.TestConfigurations.ROW_TYPE_EVOLUTION_AFTER;
 import static org.apache.hudi.utils.TestConfigurations.ROW_TYPE_EVOLUTION_BEFORE;
+import static org.apache.hudi.utils.TestConfigurations.TEST_CLOCK_SKEW_MS;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -397,6 +399,7 @@ public class ITTestSchemaEvolution {
         FlinkOptions.COMPACTION_TASKS.key(), 1,
         FlinkOptions.COMPACTION_SCHEDULE_ENABLED.key(), false,
         HoodieWriteConfig.EMBEDDED_TIMELINE_SERVER_REUSE_ENABLED.key(), false,
+        MAX_EXPECTED_CLOCK_SKEW_MS, TEST_CLOCK_SKEW_MS,
         HoodieCommonConfig.SCHEMA_EVOLUTION_ENABLE.key(), true,
         HoodieMetadataConfig.ENABLE_METADATA_INDEX_COLUMN_STATS.key(), "true");
   }
@@ -509,7 +512,7 @@ public class ITTestSchemaEvolution {
   private void checkAnswer(String query, String... expectedResult) {
     TableResult actualResult = tEnv.executeSql(query);
     Set<String> expected = new HashSet<>(Arrays.asList(expectedResult));
-    Set<String> actual = new HashSet<>();
+    Set<String> actual = ConcurrentHashMap.newKeySet();
 
     // create a runnable to handle reads (especially useful for streaming reads as they are unbounded)
     Runnable runnable = () -> {
@@ -525,10 +528,16 @@ public class ITTestSchemaEvolution {
     ExecutorService executor = Executors.newSingleThreadExecutor();
     Future future = executor.submit(runnable);
     try {
-      // allow result collector to run for a short period of time
-      future.get(5, TimeUnit.SECONDS);
-    } catch (TimeoutException e) {
-      future.cancel(true);
+      // allow result collector to run until the expected rows arrived, for a short period of time at most
+      long deadline = System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(5);
+      while (!future.isDone() && !actual.equals(expected) && System.currentTimeMillis() < deadline) {
+        TimeUnit.MILLISECONDS.sleep(50);
+      }
+      if (future.isDone()) {
+        future.get();
+      } else {
+        future.cancel(true);
+      }
     } catch (Exception e) {
       throw new RuntimeException(e);
     } finally {

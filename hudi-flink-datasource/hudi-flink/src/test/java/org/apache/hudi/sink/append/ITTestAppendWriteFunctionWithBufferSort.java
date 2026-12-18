@@ -257,7 +257,8 @@ public class ITTestAppendWriteFunctionWithBufferSort extends TestLogger {
       int checkpoints) throws Exception {
 
     Configuration envConf = new Configuration();
-    envConf.setString("execution.checkpointing.interval", "4s");
+    envConf.setString("execution.checkpointing.interval", "500ms");
+    envConf.setString("execution.checkpointing.min-pause", "500ms");
     envConf.setString("execution.checkpointing.mode", "EXACTLY_ONCE");
     envConf.setString("execution.checkpointing.max-concurrent-checkpoints", "1");
 
