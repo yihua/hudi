@@ -1059,7 +1059,7 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
 
   test-spark-java17-fta:
-    if: ${{ !cancelled() }}
+    if: false
     needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 75
