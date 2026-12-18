@@ -21,6 +21,7 @@ package org.apache.hudi.async;
 
 import org.apache.hudi.common.util.collection.Pair;
 import org.apache.hudi.config.HoodieWriteConfig;
+import org.apache.hudi.exception.HoodieException;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -29,13 +30,18 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTimeout;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.when;
 
@@ -98,6 +104,40 @@ class TestHoodieAsyncTableService {
       assertFalse(service.hasError());
       assertFalse(service.getFailure().isPresent());
     }
+  }
+
+  @Test
+  void gracefulShutdownWakesThreadsWaitingForInstant() throws Exception {
+    int numThreads = 2;
+    CountDownLatch waiting = new CountDownLatch(numThreads);
+    HoodieAsyncService service = new HoodieAsyncService() {
+      @Override
+      protected Pair<CompletableFuture, ExecutorService> startService() {
+        ExecutorService executor = Executors.newFixedThreadPool(numThreads);
+        CompletableFuture[] futures = new CompletableFuture[numThreads];
+        for (int i = 0; i < numThreads; i++) {
+          futures[i] = CompletableFuture.supplyAsync(() -> {
+            try {
+              while (!isShutdownRequested()) {
+                waiting.countDown();
+                fetchNextAsyncServiceInstant();
+              }
+            } catch (InterruptedException e) {
+              throw new HoodieException(e);
+            }
+            return true;
+          }, executor);
+        }
+        return Pair.of(CompletableFuture.allOf(futures), executor);
+      }
+    };
+    service.start(null);
+    assertTrue(waiting.await(30, TimeUnit.SECONDS));
+
+    // Shorter than the poll for the next instant, so the waiting threads must be woken up
+    assertTimeout(Duration.ofSeconds(5), () -> service.shutdown(false));
+    service.waitForShutdown();
+    assertFalse(service.hasError());
   }
 
   private static class DummyAsyncTableService extends HoodieAsyncTableService {
