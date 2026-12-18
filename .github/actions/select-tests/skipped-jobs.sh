@@ -24,6 +24,7 @@
 # Fails on any error. Only commits are fetched to find the merge base, and only the trees of the
 # two commits to diff, never file contents.
 set -euo pipefail
+set -x  # EXPERIMENT ONLY
 
 mode=$1
 repository="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
@@ -49,6 +50,11 @@ elif [ "$mode" = fork ]; then
     echo "no merge base of $head with apache/hudi master" >&2
     exit 1
   fi
+  # EXPERIMENT ONLY: report the merge base, then compare with the parent commit so that only the
+  # last commit (a hudi-flink change) counts.
+  echo "experiment: merge base with apache/hudi master is $base" >> "$GITHUB_STEP_SUMMARY"
+  echo "experiment: merge base with apache/hudi master is $base" >&2
+  base=$(git -C "$work/history" rev-parse "$head^")
 else
   echo "unknown mode: $mode" >&2
   exit 1
