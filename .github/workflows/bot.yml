@@ -1916,7 +1916,15 @@ jobs:
           java-version: '11'
           distribution: 'temurin'
           architecture: x64
-          cache: maven
+      # The scala-2.12/flink2.3 entry builds every module and writes this key; the other entries
+      # and integration-tests restore it and download only what they add.
+      - name: Restore Maven repository
+        id: maven-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: *maven-cache-path
+          key: maven-${{ runner.os }}-validate-bundles-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-${{ runner.os }}-validate-bundles-
       - name: Build Project
         if: steps.select.outputs.run == 'true'
         env:
@@ -1960,6 +1968,12 @@ jobs:
         run: |
           HUDI_VERSION=$(mvn help:evaluate -Dexpression=project.version -q -DforceStdout)
           ./packaging/bundle-validation/ci_run.sh hudi_docker_java17 $HUDI_VERSION openjdk17
+      - name: Save Maven repository
+        if: steps.maven-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && matrix.scalaProfile == 'scala-2.12' && matrix.flinkProfile == 'flink2.3'
+        uses: actions/cache/save@v4
+        with:
+          path: *maven-cache-path
+          key: ${{ steps.maven-cache.outputs.cache-primary-key }}
 
   validate-bundle-spark4:
     if: *route
@@ -2000,6 +2014,14 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
           architecture: x64
+      # Read-only: the Spark 4.2 / Scala 2.13 test build's cache holds most of what the Spark 4
+      # bundles need, so this job writes no key of its own.
+      - name: Restore Maven repository
+        uses: actions/cache/restore@v4
+        with:
+          path: *maven-cache-path
+          key: maven-${{ runner.os }}-test-spark-java17-scala-dml-2-scala-2.13-spark4.2-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-${{ runner.os }}-test-spark-java17-scala-dml-2-scala-2.13-spark4.2-
       - name: Build Project
         if: steps.select.outputs.run == 'true'
         env:
@@ -2115,7 +2137,14 @@ jobs:
           java-version: '11'
           distribution: 'temurin'
           architecture: x64
-          cache: maven
+      # validate-bundles writes this key; its scala-2.12/flink2.3 build covers every module here.
+      - name: Restore Maven repository
+        id: maven-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: *maven-cache-path
+          key: maven-${{ runner.os }}-validate-bundles-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-${{ runner.os }}-validate-bundles-
       - name: Check disk space
         if: steps.select.outputs.run == 'true'
         run: df -h
