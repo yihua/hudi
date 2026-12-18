@@ -403,17 +403,18 @@ const forkPush = context({ event_name: 'push', repository: 'contributor/hudi' })
 const upstreamPush = (branch) => context({ event_name: 'push', ref: 'refs/heads/' + branch });
 
 const FORK_PR = "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && github.base_ref == 'master'";
-const UPSTREAM_OTHER_PUSH = "github.event_name == 'push' && github.repository == 'apache/hudi' && github.ref != 'refs/heads/master' && !startsWith(github.ref, 'refs/heads/release-') && github.ref != 'refs/heads/branch-0.x'";
+const UPSTREAM_PUSH = "github.event_name == 'push' && github.repository == 'apache/hudi' && !startsWith(github.ref, 'refs/heads/release-') && github.ref != 'refs/heads/branch-0.x'";
+const FORK_SCHEDULE = "github.event_name == 'schedule' && github.repository != 'apache/hudi'";
 // PyYAML resolves the `*route` aliases, so every test job shows the expanded condition.
 test('every test job carries the route condition, and the aggregate job does not', () => {
   assert.ok(testJobs.length > 1);
   for (const job of testJobs) {
     assert.equal(ci.workflow.jobs[job].if,
-      '${{ !(' + FORK_PR + ') && !(' + UPSTREAM_OTHER_PUSH + ') }}', job);
+      '${{ !(' + FORK_PR + ') && !(' + UPSTREAM_PUSH + ') && !(' + FORK_SCHEDULE + ') }}', job);
     assert.equal(ci.workflow.jobs[job].needs, undefined, job);
   }
   const aggregate = ci.workflow.jobs[ci.aggregate];
-  assert.equal(aggregate.if, '${{ always() && !(' + UPSTREAM_OTHER_PUSH + ') }}');
+  assert.equal(aggregate.if, '${{ always() && !(' + UPSTREAM_PUSH + ') && !(' + FORK_SCHEDULE + ') }}');
   assert.equal(aggregate.env.FORK_PR, '${{ ' + FORK_PR + ' }}');
   // A test job missing from needs would never fail the aggregate.
   assert.deepEqual([...aggregate.needs].sort(), [...testJobs].sort());
@@ -497,7 +498,10 @@ for (const [name, github, tests, aggregate] of [
   ['merge queue', queue, true, true],
   // Only the event_name guard keeps a queue run from matching FORK_PR if base_ref were set.
   ['merge queue with a base_ref', { ...queue, base_ref: 'master' }, true, true],
-  ['upstream push to master', upstreamPush('master'), true, true],
+  // The merge queue tested the commit; the nightly schedule run tests master in full.
+  ['upstream push to master', upstreamPush('master'), false, false],
+  ['nightly schedule upstream', context({ event_name: 'schedule', ref: 'refs/heads/master' }), true, true],
+  ['nightly schedule on a fork', context({ event_name: 'schedule', repository: 'contributor/hudi', ref: 'refs/heads/master' }), false, false],
   ['upstream push to release-1.2', upstreamPush('release-1.2'), true, true],
   ['upstream push to branch-0.x', upstreamPush('branch-0.x'), true, true],
   ['upstream push to another branch', upstreamPush('feature'), false, false],
@@ -521,7 +525,7 @@ test('the aggregate job accepts skipped test jobs only on fork PRs to master', (
   for (const results of [['skipped', 'failure'], ['cancelled', 'skipped'], ['success', 'skipped'], ['success', 'success']]) {
     assert.equal(aggregateFails(forkPr, results), true, results.join());
   }
-  for (const github of [upstreamPr, forkPush, upstreamPush('master'), { ...forkPr, base_ref: 'release-1.2' }, queue]) {
+  for (const github of [upstreamPr, forkPush, upstreamPush('release-1.2'), { ...forkPr, base_ref: 'release-1.2' }, queue]) {
     assert.equal(aggregateFails(github, ['success', 'success', 'success']), false);
     for (const results of [['skipped', 'skipped'], ['success', 'skipped'], ['failure', 'success'], ['success', 'cancelled']]) {
       assert.equal(aggregateFails(github, results), true, results.join());
@@ -817,6 +821,9 @@ test('the select-tests action skips only the jobs a change cannot affect, and ru
   }
 });
 
+test('the nightly schedule targets apache/hudi master', () => {
+  assert.deepEqual(ci.workflow.true.schedule.map((entry) => typeof entry.cron), ['string']);
+});
 test('successive fork pushes share a cancellation group, separate branches do not', () => {
   assert.equal(cancels(forkPush), true);
   assert.equal(group(forkPush), group({ ...forkPush, sha: 'second' }));
