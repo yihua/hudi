@@ -44,6 +44,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 import scala.Tuple2;
@@ -51,13 +52,50 @@ import scala.Tuple2;
 @Slf4j
 public class KafkaTestUtils {
   private static final DockerImageName KAFKA_IMAGE = DockerImageName.parse("confluentinc/cp-kafka:7.7.1");
+  private static final long TOPIC_DELETION_TIMEOUT_MS = 30000L;
+  // One broker per JVM, shared by every test class that uses Kafka. Testcontainers removes it when the JVM exits.
+  private static ConfluentKafkaContainer sharedKafkaContainer;
   private final List<String> createdTopics = new ArrayList<>();
   private ConfluentKafkaContainer kafkaContainer;
 
+  /**
+   * Starts the JVM-wide broker on first use. Later calls delete every topic left by earlier users, so each
+   * caller starts from a broker with no topics.
+   */
   public KafkaTestUtils setup() {
-    kafkaContainer = new ConfluentKafkaContainer(KAFKA_IMAGE);
-    kafkaContainer.start();
+    kafkaContainer = startOrResetSharedContainer();
     return this;
+  }
+
+  private static synchronized ConfluentKafkaContainer startOrResetSharedContainer() {
+    if (sharedKafkaContainer == null || !sharedKafkaContainer.isRunning()) {
+      sharedKafkaContainer = new ConfluentKafkaContainer(KAFKA_IMAGE);
+      sharedKafkaContainer.start();
+    } else {
+      deleteAllTopics(sharedKafkaContainer.getBootstrapServers());
+    }
+    return sharedKafkaContainer;
+  }
+
+  private static void deleteAllTopics(String bootstrapServers) {
+    Properties adminProps = new Properties();
+    adminProps.put(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
+    try (AdminClient adminClient = AdminClient.create(adminProps)) {
+      Set<String> topics = adminClient.listTopics().names().get();
+      if (topics.isEmpty()) {
+        return;
+      }
+      adminClient.deleteTopics(topics).all().get();
+      long deadline = System.currentTimeMillis() + TOPIC_DELETION_TIMEOUT_MS;
+      while (adminClient.listTopics().names().get().stream().anyMatch(topics::contains)) {
+        if (System.currentTimeMillis() > deadline) {
+          throw new IllegalStateException("Kafka topics were not deleted in time: " + topics);
+        }
+        Thread.sleep(100);
+      }
+    } catch (Exception e) {
+      throw new RuntimeException("Failed to delete the Kafka topics left by earlier tests", e);
+    }
   }
 
   public String brokerAddress() {
@@ -163,9 +201,12 @@ public class KafkaTestUtils {
     return producerProps;
   }
 
+  /**
+   * Deletes the topics this instance created. The broker stays up for the next test class in this JVM.
+   */
   public void teardown() {
     if (kafkaContainer != null && kafkaContainer.isRunning()) {
-      kafkaContainer.stop();
+      deleteTopics();
     }
   }
 }
