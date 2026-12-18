@@ -77,7 +77,6 @@ import org.apache.logging.log4j.core.Logger;
 import org.apache.logging.log4j.core.appender.AbstractAppender;
 import org.apache.logging.log4j.core.config.Property;
 import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -246,11 +245,6 @@ public class TestHiveSyncTool {
   @BeforeEach
   public void setUp() throws Exception {
     HiveTestUtil.setUp(Option.empty(), true, tempDir);
-  }
-
-  @AfterEach
-  public void teardown() throws Exception {
-    HiveTestUtil.clear();
   }
 
   @ParameterizedTest
