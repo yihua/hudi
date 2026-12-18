@@ -1,0 +1,68 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+name: Select tests
+description: >-
+  Decides whether the calling test job of bot.yml can be affected by the change under test. Every
+  later step of the job runs only when the output `run` is 'true'.
+
+outputs:
+  run:
+    description: >-
+      'false' when the change cannot affect the modules this job tests, 'true' otherwise,
+      including on any error.
+    value: ${{ steps.select.outputs.run }}
+
+# Only merge-queue runs and fork pushes select: a merge-queue entry is compared with the queue's
+# base, a fork push with the commit where its branch left apache/hudi master. Every other event
+# runs every test job. select_jobs.py decides from the changed paths which jobs to skip.
+runs:
+  using: composite
+  steps:
+    - name: Select tests
+      id: select
+      shell: bash
+      env:
+        EVENT_NAME: ${{ github.event_name }}
+        REPOSITORY: ${{ github.repository }}
+        BASE_SHA: ${{ github.event.merge_group.base_sha }}
+        HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+      run: |
+        # Anything but a clean decision to skip this job runs it.
+        run=true
+        if [ "$EVENT_NAME" = merge_group ]; then
+          mode=queue
+        elif [ "$EVENT_NAME" = push ] && [ "$REPOSITORY" != apache/hudi ]; then
+          mode=fork
+        else
+          mode=
+        fi
+        log="$RUNNER_TEMP/select-tests-$GITHUB_JOB.log"
+        if [ -z "$mode" ]; then
+          reason="every test job runs on $EVENT_NAME events of $REPOSITORY"
+        elif decision=$(bash "$GITHUB_ACTION_PATH/skipped-jobs.sh" "$mode" 2> "$log"); then
+          skipped=$(sed -n 1p <<< "$decision")
+          reason=$(sed -n 2p <<< "$decision")
+          if [[ "$skipped" == *" $GITHUB_JOB "* ]]; then
+            run=false
+          fi
+        else
+          reason="the selection failed: $(tail -n 1 "$log" 2> /dev/null)"
+        fi
+        echo "run=$run" >> "$GITHUB_OUTPUT"
+        if [ "$run" = true ]; then verdict='runs its tests'; else verdict='skips its tests'; fi
+        echo "Test selection: $GITHUB_JOB $verdict ($reason)." >> "$GITHUB_STEP_SUMMARY"
