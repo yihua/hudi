@@ -140,6 +140,7 @@ import static org.apache.hudi.util.ExpressionUtils.splitExprByPartitionCall;
  * Hoodie batch table source that always read the latest snapshot of the underneath table.
  */
 @Slf4j
+// Experiment: a change only in hudi-flink.
 public class HoodieTableSource extends FileIndexReader implements
     ScanTableSource,
     SupportsProjectionPushDown,
