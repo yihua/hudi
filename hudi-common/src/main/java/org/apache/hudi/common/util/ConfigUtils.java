@@ -724,6 +724,10 @@ public class ConfigUtils {
         }
       }
 
+      // A parallel update of the properties never leaves the meta folder missing, so a retry cannot find them.
+      if (!found && !storage.exists(metaPath)) {
+        break;
+      }
       // Failed to read all files so wait before retrying. This can happen in cases of parallel updates to the properties.
       try {
         Thread.sleep(maxReadRetryDelayInMs);
