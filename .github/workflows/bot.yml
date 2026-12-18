@@ -2041,8 +2041,15 @@ jobs:
           cache: maven
       - name: Check disk space
         run: df -h
+      # The cleanup takes over a minute, and the ubuntu-24.04 image starts with about 85 GB free,
+      # far more than this job uses, so it only runs on a runner that starts with less than 40 GB.
       - name: 'Free space'
         run: |
+          avail_gb=$(df --output=avail -BG / | tail -1 | tr -dc '0-9')
+          if [ "$avail_gb" -ge 40 ]; then
+            echo "${avail_gb} GB free, skipping the cleanup"
+            exit 0
+          fi
           sudo rm -rf /usr/share/dotnet
           sudo rm -rf /usr/local/lib/android
           sudo rm -rf /opt/ghc
