@@ -550,10 +550,16 @@
                 <include>org.apache.spark.sql.adapter.Spark4_2Adapter*</include>
                 <include>org.apache.spark.sql.avro.AvroDeserializer*</include>
                 <include>org.apache.spark.sql.avro.AvroSerializer*</include>
+                <include>org.apache.spark.sql.avro.IncompatibleSchemaException*</include>
                 <include>org.apache.spark.sql.catalyst.expressions.AttributeEq*</include>
                 <include>org.apache.spark.sql.catalyst.plans.logical.Call*</include>
                 <include>org.apache.spark.sql.catalyst.plans.logical.Compaction*</include>
+                <include>org.apache.spark.sql.catalyst.plans.logical.CreateIndex*</include>
+                <include>org.apache.spark.sql.catalyst.plans.logical.DropIndex*</include>
                 <include>org.apache.spark.sql.catalyst.plans.logical.Index*</include>
+                <include>org.apache.spark.sql.catalyst.plans.logical.NamedArgument*</include>
+                <include>org.apache.spark.sql.catalyst.plans.logical.PositionalArgument*</include>
+                <include>org.apache.spark.sql.catalyst.plans.logical.RefreshIndex*</include>
                 <include>org.apache.spark.sql.catalyst.plans.logical.TimeTravelRelation*</include>
                 <include>org.apache.spark.sql.execution.SQLConfInjectingRDD*</include>
                 <include>org.apache.spark.sql.execution.datasources.SparkColumnarFileReader*</include>
@@ -561,6 +567,8 @@
                 <include>org.apache.spark.sql.execution.datasources.SparkSchemaTransformUtils*</include>
                 <include>org.apache.spark.sql.execution.datasources.lance.SparkLanceReaderBase*</include>
                 <include>org.apache.spark.sql.execution.datasources.orc.SparkOrcReaderBase*</include>
+                <include>org.apache.spark.sql.execution.datasources.parquet.BaseFileReadSchemas*</include>
+                <include>org.apache.spark.sql.execution.datasources.parquet.JavaSerializedValue*</include>
                 <include>org.apache.spark.sql.execution.datasources.parquet.ParquetSchemaEvolutionUtils*</include>
                 <include>org.apache.spark.sql.execution.datasources.parquet.Spark33ParquetReader*</include>
                 <include>org.apache.spark.sql.execution.datasources.parquet.Spark34ParquetReader*</include>
@@ -571,9 +579,14 @@
                 <include>org.apache.spark.sql.execution.datasources.parquet.SparkBasicSchemaEvolution*</include>
                 <include>org.apache.spark.sql.execution.datasources.parquet.SparkColumnarBatchSupport*</include>
                 <include>org.apache.spark.sql.execution.datasources.parquet.SparkParquetReaderBase*</include>
+                <include>org.apache.spark.sql.execution.datasources.parquet.SparkParquetReaderBuilder*</include>
+                <include>org.apache.spark.sql.execution.datasources.vortex.SparkVortexReaderBase*</include>
                 <include>org.apache.spark.sql.hive.HiveClientUtils*</include>
                 <include>org.apache.spark.sql.hive.SparkCatalogMetaStoreClient*</include>
+                <include>org.apache.spark.sql.parser.PostProcessor*</include>
+                <include>org.apache.spark.sql.parser.UpperCaseCharStream*</include>
                 <include>org.apache.spark.sql.types.BlobType*</include>
+                <include>org.apache.spark.sql.vectorized.ColumnarBatchUtils*</include>
               </includes>
             </configuration>
           </execution>
