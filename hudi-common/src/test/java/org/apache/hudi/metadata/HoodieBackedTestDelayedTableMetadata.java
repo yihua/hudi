@@ -42,9 +42,9 @@ public class HoodieBackedTestDelayedTableMetadata extends HoodieBackedTableMetad
 
   @Override
   public void reset() {
-    log.info("Sleeping for 5 seconds in reset() to simulate processing ...");
+    log.info("Sleeping for 1 second in reset() to simulate processing ...");
     try {
-      Thread.sleep(5000);
+      Thread.sleep(1000);
     } catch (InterruptedException e) {
       log.warn("Sleep is interrupted", e);
     }
