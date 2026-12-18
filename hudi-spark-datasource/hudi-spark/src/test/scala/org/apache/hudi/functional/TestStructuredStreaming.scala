@@ -162,7 +162,7 @@ class TestStructuredStreaming extends HoodieSparkClientTestBase {
     val f2 = Future {
       inputDF1.coalesce(1).write.mode(SaveMode.Append).json(sourcePath)
       // wait for spark streaming to process one microbatch
-      val currNumCommits = waitTillAtleastNCommits(storage, destPath, 1, 120, 5)
+      val currNumCommits = waitTillAtleastNCommits(storage, destPath, 1, 120, 500)
       assertTrue(HoodieDataSourceHelpers.hasNewCommits(storage, destPath, "000"))
       val commitCompletionTime1 = DataSourceTestUtils.latestCommitCompletionTime(storage, destPath)
       // Read RO View
@@ -172,7 +172,7 @@ class TestStructuredStreaming extends HoodieSparkClientTestBase {
       inputDF2.coalesce(1).write.mode(SaveMode.Append).json(sourcePath)
       // When the compaction configs are added, one more commit of the compaction is expected
       val numExpectedCommits = if (addCompactionConfigs) currNumCommits + 2 else currNumCommits + 1
-      waitTillAtleastNCommits(storage, destPath, numExpectedCommits, 120, 5)
+      waitTillAtleastNCommits(storage, destPath, numExpectedCommits, 120, 500)
 
       val commitInstantTime2 = if (tableType == HoodieTableType.MERGE_ON_READ) {
         // For the records that are processed by the compaction in MOR table
@@ -271,7 +271,7 @@ class TestStructuredStreaming extends HoodieSparkClientTestBase {
     val streamingQuery = initWritingStreamingQuery(toDf(firstBatch).schema, sourcePath, destPath, hudiOptions)
     try {
       toDf(firstBatch).coalesce(1).write.mode(SaveMode.Append).json(sourcePath)
-      val numCommits = waitTillAtleastNCommits(storage, destPath, 1, 120, 1)
+      val numCommits = waitTillAtleastNCommits(storage, destPath, 1, 120, 500)
       assertRecordIndexNotBuilt(destPath, storageConf)
       val rowsBeforeBuild = rowsPerPartition(spark, destPath)
 
@@ -284,7 +284,7 @@ class TestStructuredStreaming extends HoodieSparkClientTestBase {
           .withColumn("_hoodie_is_deleted", lit(true)))
         .union(toDf(newRecords))
         .coalesce(1).write.mode(SaveMode.Append).json(sourcePath)
-      waitTillAtleastNCommits(storage, destPath, numCommits + 1, 120, 1)
+      waitTillAtleastNCommits(storage, destPath, numCommits + 1, 120, 500)
       assertRecordIndexBuilt(destPath, storageConf, partitioned)
       assertRecordIndexSizedFrom(destPath, storageConf, toProperties(hudiOptions), partitioned, rowsBeforeBuild)
       val deletedKeys = keysOf(deletedRecords).toSet
@@ -297,7 +297,7 @@ class TestStructuredStreaming extends HoodieSparkClientTestBase {
       toDf(dataGen.generateUpdates("003", newRecords.subList(0, 300)).asInstanceOf[java.util.List[HoodieRecord[_]]])
         .union(toDf(dataGen.generateUpdates("003", deletedRecords).asInstanceOf[java.util.List[HoodieRecord[_]]]))
         .coalesce(1).write.mode(SaveMode.Append).json(sourcePath)
-      waitTillAtleastNCommits(storage, destPath, numCommits + 2, 120, 1)
+      waitTillAtleastNCommits(storage, destPath, numCommits + 2, 120, 500)
       assertTableKeys(keysAfterBuild ++ deletedKeys)
       assertRecordIndexMatchesTable(spark, destPath, storageConf)
     } finally {
@@ -307,7 +307,7 @@ class TestStructuredStreaming extends HoodieSparkClientTestBase {
 
   @throws[InterruptedException]
   private def waitTillAtleastNCommits(storage: HoodieStorage, tablePath: String,
-                                      numCommits: Int, timeoutSecs: Int, sleepSecsAfterEachRun: Int) = {
+                                      numCommits: Int, timeoutSecs: Int, sleepMsAfterEachRun: Int) = {
     val beginTime = System.currentTimeMillis
     var currTime = beginTime
     val timeoutMsecs = timeoutSecs * 1000
@@ -327,7 +327,7 @@ class TestStructuredStreaming extends HoodieSparkClientTestBase {
         log.info("Got table not found exception. Retrying")
     } finally {
       if (!success) {
-        Thread.sleep(sleepSecsAfterEachRun * 1000)
+        Thread.sleep(sleepMsAfterEachRun)
         currTime = System.currentTimeMillis
       }
     }
@@ -499,12 +499,12 @@ class TestStructuredStreaming extends HoodieSparkClientTestBase {
     val f2 = Future {
       inputDF1.coalesce(1).write.mode(SaveMode.Append).json(sourcePath)
       // wait for spark streaming to process one microbatch
-      var currNumCommits = waitTillAtleastNCommits(storage, destPath, 1, 120, 5)
+      var currNumCommits = waitTillAtleastNCommits(storage, destPath, 1, 120, 500)
       assertTrue(HoodieDataSourceHelpers.hasNewCommits(storage, destPath, "000"))
 
       inputDF2.coalesce(1).write.mode(SaveMode.Append).json(sourcePath)
       // wait for spark streaming to process second microbatch
-      currNumCommits = waitTillAtleastNCommits(storage, destPath, currNumCommits + 1, 120, 5)
+      currNumCommits = waitTillAtleastNCommits(storage, destPath, currNumCommits + 1, 120, 500)
 
       // Wait for the clustering to finish
       this.metaClient = HoodieTestUtils.createMetaClient(storage, destPath)
