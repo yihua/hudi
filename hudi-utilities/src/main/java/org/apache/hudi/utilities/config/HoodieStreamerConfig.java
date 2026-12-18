@@ -141,6 +141,14 @@ public class HoodieStreamerConfig extends HoodieConfig {
       .sinceVersion("0.15.0")
       .withDocumentation("When enabled, the dataframe generated from reading source data is wrapped with an exception handler to explicitly surface exceptions.");
 
+  public static final ConfigProperty<Long> CLUSTERING_CONFLICT_RETRY_INTERVAL_MS = ConfigProperty
+      .key(STREAMER_CONFIG_PREFIX + "clustering.conflict.retry.interval.ms")
+      .defaultValue(60000L)
+      .markAdvanced()
+      .sinceVersion("1.3.0")
+      .withDocumentation("In continuous mode, the time in milliseconds to wait before retrying a write that was "
+          + "rejected because it updates file groups under pending clustering.");
+
   public static final ConfigProperty<Boolean> SCHEMA_MAKE_COLUMNS_NULLABLE = ConfigProperty
       .key(STREAMER_CONFIG_PREFIX + "schema.make.columns.nullable")
       .defaultValue(false)
