@@ -166,9 +166,9 @@ public class TestMultipleHoodieJavaWriteClient {
             .withLockConfig(
                 HoodieLockConfig.newBuilder()
                     .withLockProvider(FileSystemBasedLockProvider.class)
-                    .withClientNumRetries(4800)
+                    .withClientNumRetries(240)
                     .withNumRetries(240)
-                    .withClientRetryWaitTimeInMillis(50L)
+                    .withClientRetryWaitTimeInMillis(1000L)
                     .build())
             .withWriteConcurrencyMode(WriteConcurrencyMode.OPTIMISTIC_CONCURRENCY_CONTROL)
             .withCleanConfig(HoodieCleanConfig.newBuilder()
