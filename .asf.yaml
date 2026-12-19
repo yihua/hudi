@@ -78,10 +78,12 @@ github:
           parameters:
             merge_method: SQUASH
             grouping_strategy: ALLGREEN
-            # Two groups build at a time. A group invalidated mid-run still runs to the end,
-            # because workflows cannot react to the merge_group destroyed event, so this caps
-            # the waste per failed entry at one full Java CI run.
-            max_entries_to_build: 2
+            # Four groups build at a time, so at about 30 minutes a run the queue lands about
+            # eight PRs an hour. A group invalidated mid-run still runs to the end, because
+            # workflows cannot react to the merge_group destroyed event, so a failed entry wastes
+            # up to three Java CI runs; each entry still gets one run, so the runner hours per
+            # landed PR do not grow with this number.
+            max_entries_to_build: 4
             # Merges up to five already-green entries together; each PR keeps its own squash
             # commit, and CI builds are not batched.
             min_entries_to_merge: 1
