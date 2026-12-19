@@ -361,10 +361,10 @@ class TestHiveDriverPool {
    * worker 1 keep applying partition DDL after worker 1 has already failed.
    *
    * <p>Given two workers, statements are dispatched round-robin — worker 0 gets
-   * {@code SLOW} and worker 1 gets {@code FAIL} then {@code AFTER_FAIL}. When awaitAll
-   * blocks in submission order, it parks on SLOW's future while worker 1 races ahead
-   * and runs AFTER_FAIL. Then AFTER_FAIL must never execute: the abort flag is set by
-   * FAIL before worker 1 can dequeue its next statement.
+   * {@code SLOW} then {@code AFTER_FAIL} and worker 1 gets {@code FAIL}. When awaitAll
+   * blocks in submission order, it parks on SLOW's future while FAIL aborts the batch.
+   * Then AFTER_FAIL must never execute: the abort flag is set before worker 0 can
+   * dequeue it.
    *
    * <p>SLOW is released only after the batch has aborted, which pins the interleaving
    * the bug needs — without that, SLOW could finish first and mask the race.
@@ -385,8 +385,8 @@ class TestHiveDriverPool {
           throw new RuntimeException("boom");
         }
         if (sql.equals("SLOW")) {
-          // Hold worker 0 until worker 1 has failed, so awaitAll is definitely still
-          // parked on future 0 at the moment worker 1 would pick up AFTER_FAIL.
+          // Hold worker 0 until worker 1's failure has aborted the batch, so awaitAll is
+          // still parked on future 0 when worker 0 picks up AFTER_FAIL.
           releaseSlow.await(5, TimeUnit.SECONDS);
         }
         return SUCCESS;
@@ -394,10 +394,16 @@ class TestHiveDriverPool {
       return d;
     };
     try (HiveDriverPool pool = new HiveDriverPool(config, 2, factory)) {
-      // Round-robin over 2 workers: index 0 -> worker 0, indices 1 and 2 -> worker 1.
+      // Round-robin over 2 workers: indices 0 and 2 -> worker 0, index 1 -> worker 1.
       ParallelDispatch dispatch =
           pool.dispatchAll(Arrays.asList("SLOW", "FAIL", "AFTER_FAIL"));
       assertTrue(failed.await(5, TimeUnit.SECONDS), "FAIL must have run");
+      // FAIL counts down before it throws, so wait for its failure to abort the batch.
+      long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+      while (!dispatch.aborted() && System.nanoTime() < deadline) {
+        Thread.sleep(1);
+      }
+      assertTrue(dispatch.aborted(), "FAIL must have aborted the batch");
       releaseSlow.countDown();
 
       HoodieHiveSyncException ex = assertThrows(HoodieHiveSyncException.class,
@@ -406,8 +412,8 @@ class TestHiveDriverPool {
       assertNotNull(ex.getCause());
       assertTrue(ex.getCause().getMessage().contains("boom"));
       assertFalse(executed.contains("AFTER_FAIL"),
-          "Statement queued behind a failure on the same worker must not be applied, "
-              + "even while an earlier future on another worker is still running");
+          "A statement that starts after another worker's failure must not be applied, "
+              + "even while an earlier future is still running");
     }
   }
 
