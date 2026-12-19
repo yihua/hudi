@@ -885,8 +885,8 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: *maven-cache-path
-          key: maven-${{ runner.os }}-test-spark-java17-scala-dml-2-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
-          restore-keys: maven-${{ runner.os }}-test-spark-java17-scala-dml-2-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
+          key: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
       - name: Build Project
         if: steps.select.outputs.run == 'true'
         env:
@@ -996,6 +996,9 @@ jobs:
         with:
           flags: spark-java-tests
           token: ${{ secrets.CODECOV_TOKEN }}
+      # The only save of the Spark 4 Maven cache, which every test-spark-java17-* job restores: this job builds
+      # the widest module set of them (it adds hudi-examples-spark), and one key per profile keeps the
+      # repository's caches under GitHub's 10 GB limit.
       - name: Save Maven repository
         if: steps.select.outputs.run == 'true' && steps.maven-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'schedule')
         uses: actions/cache/save@v4
@@ -1042,8 +1045,8 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: *maven-cache-path
-          key: maven-${{ runner.os }}-test-spark-java17-scala-dml-2-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
-          restore-keys: maven-${{ runner.os }}-test-spark-java17-scala-dml-2-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
+          key: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
       - name: Build Project
         if: steps.select.outputs.run == 'true'
         env:
@@ -1120,8 +1123,8 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: *maven-cache-path
-          key: maven-${{ runner.os }}-test-spark-java17-scala-dml-2-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
-          restore-keys: maven-${{ runner.os }}-test-spark-java17-scala-dml-2-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
+          key: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
       - name: Build Project
         if: steps.select.outputs.run == 'true'
         env:
@@ -1190,8 +1193,8 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: *maven-cache-path
-          key: maven-${{ runner.os }}-test-spark-java17-scala-dml-2-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
-          restore-keys: maven-${{ runner.os }}-test-spark-java17-scala-dml-2-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
+          key: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
       - name: Build Project
         if: steps.select.outputs.run == 'true'
         env:
@@ -1264,8 +1267,8 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: *maven-cache-path
-          key: maven-${{ runner.os }}-test-spark-java17-scala-dml-2-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
-          restore-keys: maven-${{ runner.os }}-test-spark-java17-scala-dml-2-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
+          key: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
       - name: Build Project
         if: steps.select.outputs.run == 'true'
         env:
@@ -1345,8 +1348,8 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: *maven-cache-path
-          key: maven-${{ runner.os }}-test-spark-java17-scala-dml-2-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
-          restore-keys: maven-${{ runner.os }}-test-spark-java17-scala-dml-2-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
+          key: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
       - name: Build Project
         if: steps.select.outputs.run == 'true'
         env:
@@ -1423,8 +1426,8 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: *maven-cache-path
-          key: maven-${{ runner.os }}-test-spark-java17-scala-dml-2-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
-          restore-keys: maven-${{ runner.os }}-test-spark-java17-scala-dml-2-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
+          key: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
       - name: Build Project
         if: steps.select.outputs.run == 'true'
         env:
@@ -1461,12 +1464,6 @@ jobs:
         with:
           flags: spark-scala-tests
           token: ${{ secrets.CODECOV_TOKEN }}
-      - name: Save Maven repository
-        if: steps.select.outputs.run == 'true' && steps.maven-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'schedule')
-        uses: actions/cache/save@v4
-        with:
-          path: *maven-cache-path
-          key: ${{ steps.maven-cache.outputs.cache-primary-key }}
 
 
   # sharedSession + parallel: this shard holds only HoodieSparkSqlTestBase suites, which share one SparkContext and run two at a time
@@ -1509,8 +1506,8 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: *maven-cache-path
-          key: maven-${{ runner.os }}-test-spark-java17-scala-dml-2-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
-          restore-keys: maven-${{ runner.os }}-test-spark-java17-scala-dml-2-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
+          key: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
       - name: Build Project
         if: steps.select.outputs.run == 'true'
         env:
@@ -1621,8 +1618,8 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: *maven-cache-path
-          key: maven-${{ runner.os }}-test-spark-java17-scala-dml-2-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
-          restore-keys: maven-${{ runner.os }}-test-spark-java17-scala-dml-2-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
+          key: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
       - name: Build Project
         if: steps.select.outputs.run == 'true'
         env:
@@ -2017,8 +2014,8 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: *maven-cache-path
-          key: maven-${{ runner.os }}-test-spark-java17-scala-dml-2-scala-2.13-spark4.2-${{ hashFiles('**/pom.xml') }}
-          restore-keys: maven-${{ runner.os }}-test-spark-java17-scala-dml-2-scala-2.13-spark4.2-
+          key: maven-${{ runner.os }}-test-spark-java17-ut-other-scala-2.13-spark4.2-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-${{ runner.os }}-test-spark-java17-ut-other-scala-2.13-spark4.2-
       - name: Build Project
         if: steps.select.outputs.run == 'true'
         env:
