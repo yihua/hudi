@@ -37,6 +37,7 @@ import org.apache.hudi.common.table.timeline.versioning.TimelineLayoutVersion;
 import org.apache.hudi.common.testutils.HoodieCommonTestHarness;
 import org.apache.hudi.common.testutils.HoodieTestUtils;
 import org.apache.hudi.common.util.CollectionUtils;
+import org.apache.hudi.common.util.ConfigUtils;
 import org.apache.hudi.common.util.HoodieStorageUtils;
 import org.apache.hudi.common.util.Option;
 import org.apache.hudi.common.util.collection.Triple;
@@ -102,6 +103,10 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 
 /**
  * Tests {@link HoodieTableConfig}.
@@ -249,12 +254,24 @@ class TestHoodieTableConfig extends HoodieCommonTestHarness {
   }
 
   @Test
-  void testReadsWithoutMetaFolderFailWithoutRetrying() {
+  void testReadsWithoutMetaFolderFailWithoutRetrying() throws IOException {
+    HoodieStorage spiedStorage = spy(storage);
     StoragePath missingMetaPath = new StoragePath(basePath, "missing/" + HoodieTableMetaClient.METAFOLDER_NAME);
-    long start = System.currentTimeMillis();
-    assertThrows(TableNotFoundException.class, () -> new HoodieTableConfig(storage, missingMetaPath));
-    // Each retry waits a second, and there are five of them.
-    assertTrue(System.currentTimeMillis() - start < 3000, "a missing table must not wait for read retries");
+    assertThrows(TableNotFoundException.class, () -> ConfigUtils.fetchConfigs(spiedStorage, missingMetaPath,
+        HoodieTableConfig.HOODIE_PROPERTIES_FILE, HoodieTableConfig.HOODIE_PROPERTIES_FILE_BACKUP, 3, 1));
+    // a single attempt: the properties file and its backup
+    verify(spiedStorage, times(2)).open(any());
+  }
+
+  @Test
+  void testReadsWithoutPropertiesRetryWhileMetaFolderExists() throws IOException {
+    HoodieStorage spiedStorage = spy(storage);
+    StoragePath emptyMetaPath = new StoragePath(basePath, "empty/" + HoodieTableMetaClient.METAFOLDER_NAME);
+    storage.createDirectory(emptyMetaPath);
+    assertThrows(HoodieIOException.class, () -> ConfigUtils.fetchConfigs(spiedStorage, emptyMetaPath,
+        HoodieTableConfig.HOODIE_PROPERTIES_FILE, HoodieTableConfig.HOODIE_PROPERTIES_FILE_BACKUP, 3, 1));
+    // three attempts, as a concurrent update of the properties may still complete
+    verify(spiedStorage, times(6)).open(any());
   }
 
   @Test
