@@ -635,6 +635,7 @@ jobs:
             -w /hudi \
             hudi-ci \
             /bin/bash -c "MAVEN_OPTS='-Xmx8g' mvn clean install -T 2 -D$SCALA_PROFILE -D$SPARK_PROFILE -D$FLINK_PROFILE -Phudi-platform-service -Pthrift-gen-source -DskipTests=true -Dmaven.compiler.maxmem=8192m $MVN_ARGS $MVN_SKIP_CHECKS -pl $BUILD_SKIP_MODULES,$BUNDLE_MODULES"
+      # Two modules at a time: hudi-flink and hudi-hive-sync take most of the step and do not depend on each other.
       - name: UT - common and other modules
         if: steps.select.outputs.run == 'true'
         env:
@@ -648,7 +649,7 @@ jobs:
             -v /var/run/docker.sock:/var/run/docker.sock \
             -w /hudi \
             hudi-ci \
-            /bin/bash -c "MAVEN_OPTS='-Xmx4g' mvn test -Punit-tests -D$SCALA_PROFILE -D$SPARK_PROFILE -D$FLINK_PROFILE -fae -pl $UT_MODULES,$BUNDLE_MODULES $MVN_ARGS $MVN_SKIP_CHECKS -Djacoco.skip=$JACOCO_SKIP"
+            /bin/bash -c "MAVEN_OPTS='-Xmx4g' mvn test -T 2 -Punit-tests -D$SCALA_PROFILE -D$SPARK_PROFILE -D$FLINK_PROFILE -fae -pl $UT_MODULES,$BUNDLE_MODULES $MVN_ARGS $MVN_SKIP_CHECKS -Djacoco.skip=$JACOCO_SKIP"
       - name: FT - common and other modules
         if: steps.select.outputs.run == 'true'
         env:
