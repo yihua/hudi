@@ -55,9 +55,8 @@ JOB_MODULES = {
     'test-spark-java17-ftb': SPARK_JDK17,
     'test-spark-java17-scala-dml-1': SPARK_JDK17,
     'test-spark-java17-scala-dml-3': SPARK_JDK17,
-    # The SDP tests of dml-2 and other-1 build the Spark 4.1 bundle and run hudi-integ-test/spark-pipelines.
-    'test-spark-java17-scala-dml-2': SPARK_JDK17 + ['hudi-spark-datasource/hudi-spark4.1.x', 'packaging/hudi-spark-bundle',
-                                                    'hudi-integ-test'],
+    'test-spark-java17-scala-dml-2': SPARK_JDK17,
+    # The SDP ScalaTest step of other-1 builds Spark 4.1 and runs hudi-integ-test/spark-pipelines.
     'test-spark-java17-scala-other-1': SPARK_JDK17 + ['hudi-spark-datasource/hudi-spark4.1.x', 'packaging/hudi-spark-bundle',
                                                       'hudi-integ-test'],
     'test-spark-java17-scala-other-2': SPARK_JDK17,
@@ -65,7 +64,7 @@ JOB_MODULES = {
     # Its scala-2.12 entries package the whole reactor with -DdeployArtifacts=true, which enables the
     # hudi-platform-service and integration-tests profiles; the examples and docker modules build nowhere else.
     'validate-bundles': ['packaging/*', 'hudi-examples/*', 'hudi-platform-service/*', 'hudi-integ-test', 'docker/hoodie/*'],
-    'validate-bundle-spark4': ['packaging/*'],
+    'validate-bundle-spark4': ['packaging/*', 'hudi-integ-test'],
     'integration-tests': ['hudi-cli', 'hudi-integ-test', 'hudi-aws', 'hudi-azure', 'packaging/hudi-gcp-bundle',
                           'packaging/hudi-integ-test-bundle'],
 }
