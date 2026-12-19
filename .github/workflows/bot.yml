@@ -82,10 +82,10 @@ env:
   # Java FTA and FTB classes that run in scala-dml-3 and scala-other-1, whose Scala suites leave room; the
   # ..._REST filters keep the remaining classes in fta and ftb. Each pair must list the same classes. A -Dtest
   # of exclusions only would replace surefire's default includes and excludes, so the REST filters restate them.
-  JAVA_FTA_MOVED_FILTER: -Dtest=TestHoodieBackedMetadata,TestDataSkippingWithUnreliableColStats,TestDeferredRecordIndexInit
-  JAVA_FTA_REST_FILTER: -Dtest=Test*,*Test,*Tests,*TestCase,!*$*,!TestHoodieBackedMetadata,!TestDataSkippingWithUnreliableColStats,!TestDeferredRecordIndexInit
-  JAVA_FTB_MOVED_FILTER: -Dtest=TestGlobalRecordLevelIndexTableVersionSix,TestPartitionStatsIndex,TestPartitionStatsPruning
-  JAVA_FTB_REST_FILTER: -Dtest=Test*,*Test,*Tests,*TestCase,!*$*,!TestGlobalRecordLevelIndexTableVersionSix,!TestPartitionStatsIndex,!TestPartitionStatsPruning
+  JAVA_FTA_MOVED_FILTER: -Dtest=TestHoodieBackedMetadata,TestDataSkippingWithUnreliableColStats
+  JAVA_FTA_REST_FILTER: -Dtest=Test*,*Test,*Tests,*TestCase,!*$*,!TestHoodieBackedMetadata,!TestDataSkippingWithUnreliableColStats
+  JAVA_FTB_MOVED_FILTER: -Dtest=TestGlobalRecordLevelIndexTableVersionSix,TestPartitionStatsIndex
+  JAVA_FTB_REST_FILTER: -Dtest=Test*,*Test,*Tests,*TestCase,!*$*,!TestGlobalRecordLevelIndexTableVersionSix,!TestPartitionStatsIndex
   SCALA_TEST_DML_FILTER: -DwildcardSuites=org.apache.spark.sql.hudi.dml
   SCALA_TEST_DML1_FILTER: -DwildcardSuites=org.apache.spark.sql.hudi.dml.others,org.apache.spark.sql.hudi.ddl
   SCALA_TEST_DML3_FILTER: -DwildcardSuites=org.apache.spark.sql.hudi.dml.mergeinto
@@ -1002,8 +1002,9 @@ jobs:
   #   ut-other; the fat classes TestCOWDataSource, TestMORDataSource and TestHoodieFileSystemViews
   #   (863 s) in ut-fat.
   #   Java FTA (1466 s) and FTB (1321 s) in their own jobs, minus the classes of JAVA_FTA_MOVED_FILTER
-  #   (about 900 class-s over 2 forks) that run in scala-dml-3 and of JAVA_FTB_MOVED_FILTER (about
-  #   640 class-s) that run in scala-other-1. Java FTC (638 s) runs in scala-dml-2.
+  #   (584 s in scala-dml-3 in run 50504751089, with TestDeferredRecordIndexInit, since moved back) and of
+  #   JAVA_FTB_MOVED_FILTER (443 s in scala-other-1, with TestPartitionStatsPruning, since moved back).
+  #   Java FTC (638 s) runs in scala-dml-2.
   #   Scala by package: dml.others + ddl (907 s) | dml.mergeinto (686 s) | dml.insert + dml.schema
   #   (599 s) | procedure (458 s) plus the own-SparkContext suites of the rest (224 s) | the rest of
   #   SCALA_TEST_OTHERS_FILTER (822 s).
