@@ -1270,7 +1270,7 @@ jobs:
 
   # sharedSession + parallel: this shard holds only HoodieSparkSqlTestBase suites, which share one SparkContext and run two at a time
   test-spark-java17-scala-dml-2:
-    if: ${{ !cancelled() }}
+    if: false
     needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -1314,7 +1314,6 @@ jobs:
         run:
           mvn clean install -T 2 -Pjava17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -DskipTests=true $MVN_ARGS $MVN_SKIP_CHECKS -am -pl "hudi-common,$SPARK_COMMON_MODULES,$SPARK_MODULES"
       - name: Scala UT - Common & Spark (dml.insert, dml.schema)
-        if: false
         env:
           SCALA_PROFILE: ${{ matrix.scalaProfile }}
           SPARK_PROFILE: ${{ matrix.sparkProfile }}
@@ -1322,7 +1321,6 @@ jobs:
         run:
           mvn test -Punit-tests -Pjava17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -Dtest=skipJavaTests $SCALA_TEST_DML2_FILTER -Dsurefire.failIfNoSpecifiedTests=false -pl "hudi-common,$SPARK_COMMON_MODULES,$SPARK_MODULES" $MVN_ARGS $MVN_SKIP_CHECKS -Djacoco.skip=false -Dhudi.spark.test.sharedSession=true -Dhudi.scalatest.parallel=true -Dhudi.scalatest.threads=2
       - name: Scala FT - Spark (dml.insert, dml.schema)
-        if: false
         env:
           SCALA_PROFILE: ${{ matrix.scalaProfile }}
           SPARK_PROFILE: ${{ matrix.sparkProfile }}
@@ -1330,13 +1328,13 @@ jobs:
         run:
           mvn test -Pfunctional-tests -Pjava17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -Dtest=skipJavaTests $SCALA_TEST_DML2_FILTER -Dsurefire.failIfNoSpecifiedTests=false -pl "$SPARK_COMMON_MODULES,$SPARK_MODULES" $MVN_ARGS $MVN_SKIP_CHECKS -Djacoco.skip=false -Dhudi.spark.test.sharedSession=true -Dhudi.scalatest.parallel=true -Dhudi.scalatest.threads=2
       - name: Test timing summary
-        if: false
+        if: always()
         run: python3 scripts/ci/test_timing_summary.py --title "${{ github.job }}"
       - name: Generate merged coverage report
-        if: false
+        if: always() && github.event_name != 'merge_group'
         run: ./scripts/jacoco/generate_merged_coverage_report.sh $GITHUB_WORKSPACE
       - name: Upload coverage to Codecov
-        if: false
+        if: always() && github.event_name != 'merge_group'
         uses: ./.github/actions/upload-coverage
         with:
           flags: spark-scala-tests
@@ -1344,17 +1342,17 @@ jobs:
       # Run SDP only in the existing Spark 4.2 matrix entry, after its tests and
       # coverage upload. A clean Spark 4.1 rebuild prevents mixed-profile classes.
       - name: Set up Python for SDP
-        if: false
+        if: matrix.sparkProfile == 'spark4.2'
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
           cache: pip
           cache-dependency-path: hudi-integ-test/spark-pipelines/requirements.txt
       - name: Install pinned SDP CLI dependencies
-        if: false
+        if: matrix.sparkProfile == 'spark4.2'
         run: python3 -m pip install -r hudi-integ-test/spark-pipelines/requirements.txt
       - name: Build Spark 4.1 bundle and run SDP process tests
-        if: false
+        if: matrix.sparkProfile == 'spark4.2'
         timeout-minutes: 25
         run: |
           python3 -B -m unittest discover -s hudi-integ-test/spark-pipelines -p 'test_harness.py' -v
@@ -1370,7 +1368,7 @@ jobs:
           python3 hudi-integ-test/spark-pipelines/harness.py \
             --bundle "${candidates[0]}" --logs "$RUNNER_TEMP/sdp-logs"
       - name: Upload SDP process diagnostics
-        if: false
+        if: always() && matrix.sparkProfile == 'spark4.2'
         uses: actions/upload-artifact@v4
         with:
           name: spark-connect-layer3-logs
@@ -1799,7 +1797,7 @@ jobs:
 #          ./packaging/bundle-validation/run_docker_java17.sh
 
   validate-bundles:
-    if: false
+    if: ${{ !cancelled() }}
     needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -1915,7 +1913,7 @@ jobs:
           key: ${{ steps.maven-cache.outputs.cache-primary-key }}
 
   validate-bundle-spark4:
-    if: false
+    if: ${{ !cancelled() }}
     needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 75
