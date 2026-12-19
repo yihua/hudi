@@ -22,10 +22,10 @@
 #   build_output.sh unpack <dir>  in a test job, before its `mvn test` steps
 #
 # The archives hold every target directory of the checkout and the Hudi snapshots of the local
-# repository. They leave out the jars at the top of a target directory, which `mvn install` copied
-# into the local repository, and target/lib, where the package phase copies a module's
-# dependencies for the scripts and integration tests that launch it (1.6 GB on the Spark 4 build);
-# no unit or functional test reads it.
+# repository. They leave out target/lib, where the package phase copies a module's dependencies for
+# the scripts and integration tests that launch it (3.9 GB of the Spark 4 build); no unit or
+# functional test reads it. They keep the module jars: a test step that found its upstream tests
+# jar missing would build it anew, and the module that needs it would then recompile its tests.
 # Both keep the modification times of the build to the nanosecond (POSIX format; the default GNU
 # format rounds them to the second), so the generated sources stay older than the classes compiled
 # from them. scala-maven-plugin recompiles a module whose source is as new as its last compilation,
@@ -47,7 +47,7 @@ case "$mode" in
     mkdir -p "$dir"
     start=$SECONDS
     (cd "$workspace" && find . -path ./.git -prune -o -type d -name target -prune -print | sort \
-      | while read -r target; do find "$target" -mindepth 1 -maxdepth 1 ! -name '*.jar' ! -name lib; done) > "$dir/workspace.list"
+      | while read -r target; do find "$target" -mindepth 1 -maxdepth 1 ! -name lib; done) > "$dir/workspace.list"
     (cd "$repository" && find org/apache/hudi -mindepth 2 -maxdepth 2 -type d -name '*-SNAPSHOT' | sort) > "$dir/repository.list"
     tar --format=posix -C "$workspace" -I 'zstd -T0 -3' -cf "$dir/workspace.tar.zst" -T "$dir/workspace.list"
     tar --format=posix -C "$repository" -I 'zstd -T0 -3' -cf "$dir/repository.tar.zst" -T "$dir/repository.list"
