@@ -34,7 +34,7 @@ import org.apache.hudi.metadata.HoodieTableMetadataUtil
 import org.apache.hudi.metadata.HoodieTableMetadataUtil.PARTITION_NAME_COLUMN_STATS
 import org.apache.hudi.storage.StoragePath
 import org.apache.hudi.storage.hadoop.HadoopStorageConfiguration
-import org.apache.hudi.testutils.{HoodieSparkClientTestBase, LogFileColStatsTestUtil}
+import org.apache.hudi.testutils.{HoodieSparkClientTestBase, LogFileColStatsTestUtil, TableStateCache}
 
 import org.apache.avro.Schema
 import org.apache.spark.sql.{DataFrame, _}
@@ -90,6 +90,12 @@ class ColumnStatIndexTestBase extends HoodieSparkClientTestBase {
     cleanupSparkContexts()
   }
 
+  /**
+   * Whether [[doWriteAndValidateColumnStats]] restores a table state an earlier case of the class wrote with the
+   * same parameters from the same state, instead of writing it again. The class must register [[TableStateCache.Extension]].
+   */
+  protected def reuseTableStates: Boolean = false
+
   protected def doWriteAndValidateColumnStats(params: ColumnStatsTestParams, addNestedFiled : Boolean = false): Unit = {
 
     val sourceJSONTablePath = getClass.getClassLoader.getResource(params.dataSourcePath).toString
@@ -111,7 +117,7 @@ class ColumnStatIndexTestBase extends HoodieSparkClientTestBase {
 
     val writeOptions: Map[String, String] = params.hudiOpts ++ params.metadataOpts
 
-    inputDF
+    val write: Runnable = () => inputDF
       .sort("c1")
       .repartition(params.numPartitions, new Column("c1"))
       .write
@@ -123,6 +129,13 @@ class ColumnStatIndexTestBase extends HoodieSparkClientTestBase {
       .option(HoodieWriteConfig.MARKERS_TIMELINE_SERVER_BASED_BATCH_INTERVAL_MS.key, "10")
       .mode(params.saveMode)
       .save(basePath)
+    if (reuseTableStates) {
+      val writeParams = Seq(writeOptions.toSeq.sorted, params.dataSourcePath, addNestedFiled, params.operation,
+        params.saveMode, params.numPartitions, params.parquetMaxFileSize, params.smallFileLimit).mkString("|")
+      TableStateCache.of(getClass).writeOrRestore(basePath, writeParams, write)
+    } else {
+      write.run()
+    }
     dfList = dfList :+ inputDF
 
     metaClient = HoodieTableMetaClient.builder().setBasePath(basePath).setConf(storageConf).build()

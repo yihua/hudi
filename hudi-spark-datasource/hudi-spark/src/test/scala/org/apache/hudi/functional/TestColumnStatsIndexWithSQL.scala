@@ -34,6 +34,7 @@ import org.apache.hudi.functional.ColumnStatIndexTestBase.{ColumnStatsTestCase, 
 import org.apache.hudi.index.HoodieIndex.IndexType.INMEMORY
 import org.apache.hudi.io.util.FileIOUtils
 import org.apache.hudi.metadata.HoodieBackedTableMetadata
+import org.apache.hudi.testutils.TableStateCache
 import org.apache.hudi.util.JavaConversions
 
 import org.apache.spark.sql._
@@ -44,6 +45,7 @@ import org.apache.spark.sql.hudi.DataSkippingUtils
 import org.apache.spark.sql.types.StringType
 import org.junit.jupiter.api.{Tag, Test}
 import org.junit.jupiter.api.Assertions.{assertEquals, assertFalse, assertTrue}
+import org.junit.jupiter.api.extension.ExtendWith
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.MethodSource
 
@@ -52,7 +54,10 @@ import java.io.File
 import scala.collection.JavaConverters._
 
 @Tag("functional-b")
+@ExtendWith(Array(classOf[TableStateCache.Extension]))
 class TestColumnStatsIndexWithSQL extends ColumnStatIndexTestBase {
+
+  override protected def reuseTableStates: Boolean = true
 
   @ParameterizedTest
   @MethodSource(Array("testMetadataColumnStatsIndexParams"))
