@@ -80,11 +80,12 @@ env:
   JAVA_UT_FUNCTIONAL_FILTER: -Dtest=**/org/apache/hudi/functional/**/*,!TestCOWDataSource,!TestMORDataSource,!TestHoodieFileSystemViews
   JAVA_UT_NON_FUNCTIONAL_FILTER: -Dtest=!**/org/apache/hudi/functional/**/*
   # Java FTA and FTB classes that run in scala-dml-3 and scala-other-1, whose Scala suites leave room; the
-  # ..._REST filters keep the remaining classes in fta and ftb. Each pair must list the same classes.
+  # ..._REST filters keep the remaining classes in fta and ftb. Each pair must list the same classes. A -Dtest
+  # of exclusions only would replace surefire's default includes and excludes, so the REST filters restate them.
   JAVA_FTA_MOVED_FILTER: -Dtest=TestHoodieBackedMetadata,TestDataSkippingWithUnreliableColStats,TestDeferredRecordIndexInit
-  JAVA_FTA_REST_FILTER: -Dtest=!TestHoodieBackedMetadata,!TestDataSkippingWithUnreliableColStats,!TestDeferredRecordIndexInit
+  JAVA_FTA_REST_FILTER: -Dtest=Test*,*Test,*Tests,*TestCase,!*$*,!TestHoodieBackedMetadata,!TestDataSkippingWithUnreliableColStats,!TestDeferredRecordIndexInit
   JAVA_FTB_MOVED_FILTER: -Dtest=TestGlobalRecordLevelIndexTableVersionSix,TestPartitionStatsIndex,TestPartitionStatsPruning
-  JAVA_FTB_REST_FILTER: -Dtest=!TestGlobalRecordLevelIndexTableVersionSix,!TestPartitionStatsIndex,!TestPartitionStatsPruning
+  JAVA_FTB_REST_FILTER: -Dtest=Test*,*Test,*Tests,*TestCase,!*$*,!TestGlobalRecordLevelIndexTableVersionSix,!TestPartitionStatsIndex,!TestPartitionStatsPruning
   SCALA_TEST_DML_FILTER: -DwildcardSuites=org.apache.spark.sql.hudi.dml
   SCALA_TEST_DML1_FILTER: -DwildcardSuites=org.apache.spark.sql.hudi.dml.others,org.apache.spark.sql.hudi.ddl
   SCALA_TEST_DML3_FILTER: -DwildcardSuites=org.apache.spark.sql.hudi.dml.mergeinto
