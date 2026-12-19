@@ -126,6 +126,135 @@ env:
 # and such saves evicted the master caches under the repository's cache size cap. On apache/hudi the
 # nightly run on master writes the caches the queue restores. Hudi snapshots are not cached.
 jobs:
+  # Each build job compiles and installs one profile combination once per run, and the test jobs
+  # that need it unpack its output (scripts/ci/build_output.sh) instead of building it again: one
+  # build of about five minutes in place of one in each of them. The archives keep the build's
+  # modification times and the test jobs date their checkout back, so their `mvn test` steps find
+  # every class up to date and compile nothing. A build job selects like its test jobs, and skips
+  # its build only when every test job it builds for skips its tests; those then report success
+  # without reading its output. Its Maven cache key is that of a test job it builds for, the
+  # key's writer, whose tests resolve what the build resolved.
+  build-java17:
+    if: &route ${{ !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && github.base_ref == 'master') && !(github.event_name == 'push' && github.repository == 'apache/hudi' && !startsWith(github.ref, 'refs/heads/release-') && github.ref != 'refs/heads/branch-0.x') && !(github.event_name == 'schedule' && github.repository != 'apache/hudi') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      matrix:
+        include:
+          # The module list of every test job that needs this build.
+          - scalaProfile: "scala-2.13"
+            sparkProfile: "spark4.2"
+            sparkModules: "hudi-spark-datasource/hudi-spark4-common,hudi-spark-datasource/hudi-spark4.2.x"
+
+    steps:
+      - uses: actions/checkout@v5
+      - name: Select tests
+        id: select
+        uses: ./.github/actions/select-tests
+        with:
+          jobs: >-
+            test-spark-java17-ut-functional test-spark-java17-ut-other test-spark-java17-ut-fat-and-ftc test-spark-java17-fta test-spark-java17-ftb test-spark-java17-scala-dml-1 test-spark-java17-scala-dml-3 test-spark-java17-scala-dml-2 test-spark-java17-scala-other-1 test-spark-java17-scala-other-2
+      - name: Set up JDK 17
+        if: steps.select.outputs.run == 'true'
+        uses: actions/setup-java@v5
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          architecture: x64
+      # The maven- prefix is exempt from the scheduled purge in
+      # scheduled_workflow.yml; keep it in sync if this key ever changes.
+      - name: Restore Maven repository
+        if: steps.select.outputs.run == 'true'
+        id: maven-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: &maven-cache-path |
+            ~/.m2/repository
+            !~/.m2/repository/org/apache/hudi/*/*-SNAPSHOT
+          key: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
+      - name: Build Project
+        if: steps.select.outputs.run == 'true'
+        env:
+          SCALA_PROFILE: ${{ matrix.scalaProfile }}
+          SPARK_PROFILE: ${{ matrix.sparkProfile }}
+          SPARK_MODULES: ${{ matrix.sparkModules }}
+        run:
+          mvn clean install -T 2 -Pjava17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -DskipTests=true $MVN_ARGS $MVN_SKIP_CHECKS -am -pl "hudi-examples/hudi-examples-spark,hudi-common,$SPARK_COMMON_MODULES,$SPARK_MODULES"
+      - name: Pack the build
+        if: steps.select.outputs.run == 'true'
+        run: scripts/ci/build_output.sh pack "$RUNNER_TEMP/build"
+      # Kept three days, so that a test job re-run on its own still finds it.
+      - name: Upload the build
+        if: steps.select.outputs.run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-java17-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}
+          path: ${{ runner.temp }}/build/*.tar.zst
+          compression-level: 0
+          retention-days: 3
+          overwrite: true
+          if-no-files-found: error
+
+  # hudi-cli pulls in hudi-utilities-bundle and with it hudi-utilities, hudi-hadoop-mr and
+  # hudi-java-client. -Pthrift-gen-source, which the utilities jobs built with, changes no module of
+  # this reactor.
+  build-java11:
+    if: *route
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      matrix:
+        include:
+          - scalaProfile: "scala-2.12"
+            sparkProfile: "spark3.5"
+            flinkProfile: "flink2.3"
+
+    steps:
+      - uses: actions/checkout@v5
+      - name: Select tests
+        id: select
+        uses: ./.github/actions/select-tests
+        with:
+          jobs: >-
+            test-spark-client-and-hadoop-common test-utilities-streamer test-utilities-rest-hadoop-mr-java-client
+      - name: Set up JDK 11
+        if: steps.select.outputs.run == 'true'
+        uses: actions/setup-java@v5
+        with:
+          java-version: '11'
+          distribution: 'temurin'
+          architecture: x64
+      - name: Restore Maven repository
+        if: steps.select.outputs.run == 'true'
+        id: maven-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: *maven-cache-path
+          key: maven-${{ runner.os }}-test-spark-client-and-hadoop-common-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ matrix.flinkProfile }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-${{ runner.os }}-test-spark-client-and-hadoop-common-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ matrix.flinkProfile }}-
+      - name: Build Project
+        if: steps.select.outputs.run == 'true'
+        env:
+          SCALA_PROFILE: ${{ matrix.scalaProfile }}
+          SPARK_PROFILE: ${{ matrix.sparkProfile }}
+          FLINK_PROFILE: ${{ matrix.flinkProfile }}
+        run:
+          mvn clean install -T 2 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -D"$FLINK_PROFILE" -DskipTests=true -Phudi-platform-service -Pthrift-gen-source $MVN_ARGS $MVN_SKIP_CHECKS -am -pl hudi-client/hudi-spark-client,hudi-cli,hudi-utilities,hudi-hadoop-mr,hudi-client/hudi-java-client
+      - name: Pack the build
+        if: steps.select.outputs.run == 'true'
+        run: scripts/ci/build_output.sh pack "$RUNNER_TEMP/build"
+      - name: Upload the build
+        if: steps.select.outputs.run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-java11-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ matrix.flinkProfile }}
+          path: ${{ runner.temp }}/build/*.tar.zst
+          compression-level: 0
+          retention-days: 3
+          overwrite: true
+          if-no-files-found: error
+
   # hudi-cli rides along with hudi-spark-client here rather than joining the catch-all
   # module lists in test-common-and-other-modules: its functional suite starts a
   # SparkSession per test class, and this job has the headroom for it while that one does
@@ -133,7 +262,8 @@ jobs:
   # this job's build instead of paying for a second one. It stays listed in the catch-all
   # job's UT_MODULES/FT_MODULES exclusions so the tests are not run twice.
   test-spark-client-and-hadoop-common:
-    if: &route ${{ !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && github.base_ref == 'master') && !(github.event_name == 'push' && github.repository == 'apache/hudi' && !startsWith(github.ref, 'refs/heads/release-') && github.ref != 'refs/heads/branch-0.x') && !(github.event_name == 'schedule' && github.repository != 'apache/hudi') }}
+    if: *route
+    needs: build-java11
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     strategy:
@@ -155,26 +285,24 @@ jobs:
           java-version: '11'
           distribution: 'temurin'
           architecture: x64
-      # The maven- prefix is exempt from the scheduled purge in
-      # scheduled_workflow.yml; keep it in sync if this key ever changes.
       - name: Restore Maven repository
         if: steps.select.outputs.run == 'true'
         id: maven-cache
         uses: actions/cache/restore@v4
         with:
-          path: &maven-cache-path |
-            ~/.m2/repository
-            !~/.m2/repository/org/apache/hudi/*/*-SNAPSHOT
+          path: *maven-cache-path
           key: maven-${{ runner.os }}-test-spark-client-and-hadoop-common-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ matrix.flinkProfile }}-${{ hashFiles('**/pom.xml') }}
           restore-keys: maven-${{ runner.os }}-test-spark-client-and-hadoop-common-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ matrix.flinkProfile }}-
-      - name: Build Project
+      - name: Download the build
         if: steps.select.outputs.run == 'true'
-        env:
-          SCALA_PROFILE: ${{ matrix.scalaProfile }}
-          SPARK_PROFILE: ${{ matrix.sparkProfile }}
-          FLINK_PROFILE: ${{ matrix.flinkProfile }}
-        run:
-          mvn clean install -T 2 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -D"$FLINK_PROFILE" -DskipTests=true -Phudi-platform-service $MVN_ARGS $MVN_SKIP_CHECKS -am -pl hudi-client/hudi-spark-client,hudi-cli
+        uses: actions/download-artifact@v4
+        with:
+          name: build-java11-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ matrix.flinkProfile }}
+          path: ${{ runner.temp }}/build
+      - name: Unpack the build
+        if: steps.select.outputs.run == 'true'
+        id: build
+        run: scripts/ci/build_output.sh unpack "$RUNNER_TEMP/build"
       - name: UT - hudi-hadoop-common
         if: steps.select.outputs.run == 'true'
         env:
@@ -239,6 +367,7 @@ jobs:
 
   test-utilities-streamer:
     if: *route
+    needs: build-java11
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -268,14 +397,16 @@ jobs:
           path: *maven-cache-path
           key: maven-${{ runner.os }}-test-common-and-other-modules-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ matrix.flinkProfile }}-${{ hashFiles('**/pom.xml') }}
           restore-keys: maven-${{ runner.os }}-test-common-and-other-modules-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ matrix.flinkProfile }}-
-      - name: Build Project
+      - name: Download the build
         if: steps.select.outputs.run == 'true'
-        env:
-          SCALA_PROFILE: ${{ matrix.scalaProfile }}
-          SPARK_PROFILE: ${{ matrix.sparkProfile }}
-          FLINK_PROFILE: ${{ matrix.flinkProfile }}
-        run:
-          mvn clean install -T 2 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -D"$FLINK_PROFILE" -DskipTests=true -Phudi-platform-service -Pthrift-gen-source $MVN_ARGS $MVN_SKIP_CHECKS -am -pl hudi-utilities
+        uses: actions/download-artifact@v4
+        with:
+          name: build-java11-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ matrix.flinkProfile }}
+          path: ${{ runner.temp }}/build
+      - name: Unpack the build
+        if: steps.select.outputs.run == 'true'
+        id: build
+        run: scripts/ci/build_output.sh unpack "$RUNNER_TEMP/build"
       - name: UT - hudi-utilities (TestHoodieDeltaStreamer*)
         if: steps.select.outputs.run == 'true'
         env:
@@ -299,6 +430,7 @@ jobs:
 
   test-utilities-rest-hadoop-mr-java-client:
     if: *route
+    needs: build-java11
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -328,15 +460,16 @@ jobs:
           path: *maven-cache-path
           key: maven-${{ runner.os }}-test-common-and-other-modules-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ matrix.flinkProfile }}-${{ hashFiles('**/pom.xml') }}
           restore-keys: maven-${{ runner.os }}-test-common-and-other-modules-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ matrix.flinkProfile }}-
-      - name: Build Project
+      - name: Download the build
+        if: steps.select.outputs.run == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: build-java11-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ matrix.flinkProfile }}
+          path: ${{ runner.temp }}/build
+      - name: Unpack the build
         if: steps.select.outputs.run == 'true'
         id: build
-        env:
-          SCALA_PROFILE: ${{ matrix.scalaProfile }}
-          SPARK_PROFILE: ${{ matrix.sparkProfile }}
-          FLINK_PROFILE: ${{ matrix.flinkProfile }}
-        run:
-          mvn clean install -T 2 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -D"$FLINK_PROFILE" -DskipTests=true -Phudi-platform-service -Pthrift-gen-source $MVN_ARGS $MVN_SKIP_CHECKS -am -pl hudi-utilities,hudi-hadoop-mr,hudi-client/hudi-java-client
+        run: scripts/ci/build_output.sh unpack "$RUNNER_TEMP/build"
       - name: UT - hudi-utilities (non-TestHoodieDeltaStreamer)
         if: steps.select.outputs.run == 'true'
         env:
@@ -844,6 +977,7 @@ jobs:
   # numbers are one run of one branch and they drift as suites are added.
   test-spark-java17-ut-functional:
     if: *route
+    needs: build-java17
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     strategy:
@@ -887,14 +1021,16 @@ jobs:
           path: *maven-cache-path
           key: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
           restore-keys: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
-      - name: Build Project
+      - name: Download the build
         if: steps.select.outputs.run == 'true'
-        env:
-          SCALA_PROFILE: ${{ matrix.scalaProfile }}
-          SPARK_PROFILE: ${{ matrix.sparkProfile }}
-          SPARK_MODULES: ${{ matrix.sparkModules }}
-        run:
-          mvn clean install -T 2 -Pjava17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -DskipTests=true $MVN_ARGS $MVN_SKIP_CHECKS -am -pl "hudi-common,$SPARK_COMMON_MODULES,$SPARK_MODULES"
+        uses: actions/download-artifact@v4
+        with:
+          name: build-java17-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}
+          path: ${{ runner.temp }}/build
+      - name: Unpack the build
+        if: steps.select.outputs.run == 'true'
+        id: build
+        run: scripts/ci/build_output.sh unpack "$RUNNER_TEMP/build"
       - name: Java UT - functional package
         if: steps.select.outputs.run == 'true'
         env:
@@ -918,6 +1054,7 @@ jobs:
 
   test-spark-java17-ut-other:
     if: *route
+    needs: build-java17
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     strategy:
@@ -961,14 +1098,16 @@ jobs:
           path: *maven-cache-path
           key: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
           restore-keys: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
-      - name: Build Project
+      - name: Download the build
         if: steps.select.outputs.run == 'true'
-        env:
-          SCALA_PROFILE: ${{ matrix.scalaProfile }}
-          SPARK_PROFILE: ${{ matrix.sparkProfile }}
-          SPARK_MODULES: ${{ matrix.sparkModules }}
-        run:
-          mvn clean install -T 2 -Pjava17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -DskipTests=true $MVN_ARGS $MVN_SKIP_CHECKS -am -pl "hudi-examples/hudi-examples-spark,hudi-common,$SPARK_COMMON_MODULES,$SPARK_MODULES"
+        uses: actions/download-artifact@v4
+        with:
+          name: build-java17-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}
+          path: ${{ runner.temp }}/build
+      - name: Unpack the build
+        if: steps.select.outputs.run == 'true'
+        id: build
+        run: scripts/ci/build_output.sh unpack "$RUNNER_TEMP/build"
       - name: Quickstart Test
         if: steps.select.outputs.run == 'true'
         env:
@@ -996,7 +1135,7 @@ jobs:
         with:
           flags: spark-java-tests
           token: ${{ secrets.CODECOV_TOKEN }}
-      # The only save of the Spark 4 Maven cache, which every test-spark-java17-* job restores: this job builds
+      # The only save of the Spark 4 Maven cache, which build-java17 and every test-spark-java17-* job restore: this job builds
       # the widest module set of them (it adds hudi-examples-spark), and one key per profile keeps the
       # repository's caches under GitHub's 10 GB limit.
       - name: Save Maven repository
@@ -1008,6 +1147,7 @@ jobs:
 
   test-spark-java17-ut-fat-and-ftc:
     if: *route
+    needs: build-java17
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     strategy:
@@ -1047,14 +1187,16 @@ jobs:
           path: *maven-cache-path
           key: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
           restore-keys: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
-      - name: Build Project
+      - name: Download the build
         if: steps.select.outputs.run == 'true'
-        env:
-          SCALA_PROFILE: ${{ matrix.scalaProfile }}
-          SPARK_PROFILE: ${{ matrix.sparkProfile }}
-          SPARK_MODULES: ${{ matrix.sparkModules }}
-        run:
-          mvn clean install -T 2 -Pjava17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -DskipTests=true $MVN_ARGS $MVN_SKIP_CHECKS -am -pl "hudi-common,$SPARK_COMMON_MODULES,$SPARK_MODULES"
+        uses: actions/download-artifact@v4
+        with:
+          name: build-java17-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}
+          path: ${{ runner.temp }}/build
+      - name: Unpack the build
+        if: steps.select.outputs.run == 'true'
+        id: build
+        run: scripts/ci/build_output.sh unpack "$RUNNER_TEMP/build"
       - name: Java UT 2 - Common & Spark
         if: steps.select.outputs.run == 'true'
         env:
@@ -1086,6 +1228,7 @@ jobs:
 
   test-spark-java17-fta:
     if: *route
+    needs: build-java17
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     strategy:
@@ -1125,14 +1268,16 @@ jobs:
           path: *maven-cache-path
           key: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
           restore-keys: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
-      - name: Build Project
+      - name: Download the build
         if: steps.select.outputs.run == 'true'
-        env:
-          SCALA_PROFILE: ${{ matrix.scalaProfile }}
-          SPARK_PROFILE: ${{ matrix.sparkProfile }}
-          SPARK_MODULES: ${{ matrix.sparkModules }}
-        run:
-          mvn clean install -T 2 -Pjava17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -DskipTests=true $MVN_ARGS $MVN_SKIP_CHECKS -am -pl "hudi-common,$SPARK_COMMON_MODULES,$SPARK_MODULES"
+        uses: actions/download-artifact@v4
+        with:
+          name: build-java17-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}
+          path: ${{ runner.temp }}/build
+      - name: Unpack the build
+        if: steps.select.outputs.run == 'true'
+        id: build
+        run: scripts/ci/build_output.sh unpack "$RUNNER_TEMP/build"
       - name: Java FTA - Spark
         if: steps.select.outputs.run == 'true'
         env:
@@ -1156,6 +1301,7 @@ jobs:
 
   test-spark-java17-ftb:
     if: *route
+    needs: build-java17
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     strategy:
@@ -1195,14 +1341,16 @@ jobs:
           path: *maven-cache-path
           key: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
           restore-keys: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
-      - name: Build Project
+      - name: Download the build
         if: steps.select.outputs.run == 'true'
-        env:
-          SCALA_PROFILE: ${{ matrix.scalaProfile }}
-          SPARK_PROFILE: ${{ matrix.sparkProfile }}
-          SPARK_MODULES: ${{ matrix.sparkModules }}
-        run:
-          mvn clean install -T 2 -Pjava17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -DskipTests=true $MVN_ARGS $MVN_SKIP_CHECKS -am -pl "hudi-common,$SPARK_COMMON_MODULES,$SPARK_MODULES"
+        uses: actions/download-artifact@v4
+        with:
+          name: build-java17-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}
+          path: ${{ runner.temp }}/build
+      - name: Unpack the build
+        if: steps.select.outputs.run == 'true'
+        id: build
+        run: scripts/ci/build_output.sh unpack "$RUNNER_TEMP/build"
       # -DskipUTs=false also runs the Scala suites of scala-other-2's packages that build their
       # own SparkContext (about two minutes) in the same invocation. The shared-session suites of
       # the same packages run in scala-other-2.
@@ -1230,6 +1378,7 @@ jobs:
   # sharedSession + parallel: this shard holds only HoodieSparkSqlTestBase suites, which share one SparkContext and run two at a time
   test-spark-java17-scala-dml-1:
     if: *route
+    needs: build-java17
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     strategy:
@@ -1269,14 +1418,16 @@ jobs:
           path: *maven-cache-path
           key: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
           restore-keys: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
-      - name: Build Project
+      - name: Download the build
         if: steps.select.outputs.run == 'true'
-        env:
-          SCALA_PROFILE: ${{ matrix.scalaProfile }}
-          SPARK_PROFILE: ${{ matrix.sparkProfile }}
-          SPARK_MODULES: ${{ matrix.sparkModules }}
-        run:
-          mvn clean install -T 2 -Pjava17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -DskipTests=true $MVN_ARGS $MVN_SKIP_CHECKS -am -pl "hudi-common,$SPARK_COMMON_MODULES,$SPARK_MODULES"
+        uses: actions/download-artifact@v4
+        with:
+          name: build-java17-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}
+          path: ${{ runner.temp }}/build
+      - name: Unpack the build
+        if: steps.select.outputs.run == 'true'
+        id: build
+        run: scripts/ci/build_output.sh unpack "$RUNNER_TEMP/build"
       - name: Scala UT - Common & Spark (dml.others, ddl)
         if: steps.select.outputs.run == 'true'
         env:
@@ -1311,6 +1462,7 @@ jobs:
   # The MERGE INTO suites, split from dml-1 to keep each Scala DML job near 20 minutes.
   test-spark-java17-scala-dml-3:
     if: *route
+    needs: build-java17
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     strategy:
@@ -1350,14 +1502,16 @@ jobs:
           path: *maven-cache-path
           key: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
           restore-keys: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
-      - name: Build Project
+      - name: Download the build
         if: steps.select.outputs.run == 'true'
-        env:
-          SCALA_PROFILE: ${{ matrix.scalaProfile }}
-          SPARK_PROFILE: ${{ matrix.sparkProfile }}
-          SPARK_MODULES: ${{ matrix.sparkModules }}
-        run:
-          mvn clean install -T 2 -Pjava17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -DskipTests=true $MVN_ARGS $MVN_SKIP_CHECKS -am -pl "hudi-common,$SPARK_COMMON_MODULES,$SPARK_MODULES"
+        uses: actions/download-artifact@v4
+        with:
+          name: build-java17-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}
+          path: ${{ runner.temp }}/build
+      - name: Unpack the build
+        if: steps.select.outputs.run == 'true'
+        id: build
+        run: scripts/ci/build_output.sh unpack "$RUNNER_TEMP/build"
       - name: Scala UT - Common & Spark (dml.mergeinto)
         if: steps.select.outputs.run == 'true'
         env:
@@ -1389,6 +1543,7 @@ jobs:
 
   test-spark-java17-scala-dml-2:
     if: *route
+    needs: build-java17
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     strategy:
@@ -1428,14 +1583,16 @@ jobs:
           path: *maven-cache-path
           key: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
           restore-keys: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
-      - name: Build Project
+      - name: Download the build
         if: steps.select.outputs.run == 'true'
-        env:
-          SCALA_PROFILE: ${{ matrix.scalaProfile }}
-          SPARK_PROFILE: ${{ matrix.sparkProfile }}
-          SPARK_MODULES: ${{ matrix.sparkModules }}
-        run:
-          mvn clean install -T 2 -Pjava17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -DskipTests=true $MVN_ARGS $MVN_SKIP_CHECKS -am -pl "hudi-common,$SPARK_COMMON_MODULES,$SPARK_MODULES"
+        uses: actions/download-artifact@v4
+        with:
+          name: build-java17-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}
+          path: ${{ runner.temp }}/build
+      - name: Unpack the build
+        if: steps.select.outputs.run == 'true'
+        id: build
+        run: scripts/ci/build_output.sh unpack "$RUNNER_TEMP/build"
       - name: Scala UT - Common & Spark (dml.insert, dml.schema)
         if: steps.select.outputs.run == 'true'
         env:
@@ -1469,6 +1626,7 @@ jobs:
   # sharedSession + parallel: this shard holds only HoodieSparkSqlTestBase suites, which share one SparkContext and run two at a time
   test-spark-java17-scala-other-1:
     if: *route
+    needs: build-java17
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     strategy:
@@ -1508,14 +1666,16 @@ jobs:
           path: *maven-cache-path
           key: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
           restore-keys: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
-      - name: Build Project
+      - name: Download the build
         if: steps.select.outputs.run == 'true'
-        env:
-          SCALA_PROFILE: ${{ matrix.scalaProfile }}
-          SPARK_PROFILE: ${{ matrix.sparkProfile }}
-          SPARK_MODULES: ${{ matrix.sparkModules }}
-        run:
-          mvn clean install -T 2 -Pjava17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -DskipTests=true $MVN_ARGS $MVN_SKIP_CHECKS -am -pl "hudi-common,$SPARK_COMMON_MODULES,$SPARK_MODULES"
+        uses: actions/download-artifact@v4
+        with:
+          name: build-java17-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}
+          path: ${{ runner.temp }}/build
+      - name: Unpack the build
+        if: steps.select.outputs.run == 'true'
+        id: build
+        run: scripts/ci/build_output.sh unpack "$RUNNER_TEMP/build"
       - name: Scala UT - Common & Spark (procedure)
         if: steps.select.outputs.run == 'true'
         env:
@@ -1581,6 +1741,7 @@ jobs:
           if-no-files-found: ignore
   test-spark-java17-scala-other-2:
     if: *route
+    needs: build-java17
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     strategy:
@@ -1620,14 +1781,16 @@ jobs:
           path: *maven-cache-path
           key: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
           restore-keys: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
-      - name: Build Project
+      - name: Download the build
         if: steps.select.outputs.run == 'true'
-        env:
-          SCALA_PROFILE: ${{ matrix.scalaProfile }}
-          SPARK_PROFILE: ${{ matrix.sparkProfile }}
-          SPARK_MODULES: ${{ matrix.sparkModules }}
-        run:
-          mvn clean install -T 2 -Pjava17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -DskipTests=true $MVN_ARGS $MVN_SKIP_CHECKS -am -pl "hudi-common,$SPARK_COMMON_MODULES,$SPARK_MODULES"
+        uses: actions/download-artifact@v4
+        with:
+          name: build-java17-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}
+          path: ${{ runner.temp }}/build
+      - name: Unpack the build
+        if: steps.select.outputs.run == 'true'
+        id: build
+        run: scripts/ci/build_output.sh unpack "$RUNNER_TEMP/build"
       - name: Scala UT - Common & Spark (remaining packages)
         if: steps.select.outputs.run == 'true'
         env:
@@ -2379,11 +2542,12 @@ jobs:
   # entry in JOB_MODULES of .github/ci/scripts/select_jobs.py. The ASF GitHub Actions policy
   # caps the jobs running at once in a workflow at 20 (15 recommended), counted across all
   # matrices. The test jobs total 22 instances; `max-parallel` on validate-bundles and
-  # validate-bundle-spark4 holds back 1 each, so the test jobs can currently run 20 at once.
-  # test-fork-ci-status.cjs checks that number, counting `max-parallel`, and that no test job
-  # waits on another. GitHub Actions has no workflow-level job cap, so a change that pushes the
-  # number past 20 must lower `max-parallel` or serialize jobs through `needs`, and make that check
-  # count only the jobs that can run at once. The only skipped jobs this check accepts are those of
+  # validate-bundle-spark4 holds back 1 each, so the test jobs can currently run 20 at once. A build job
+  # runs before the test jobs that need it, never beside them, so it adds none while it builds for at least one.
+  # test-fork-ci-status.cjs checks that number, counting `max-parallel` and the build jobs, and that
+  # a test job waits on nothing but its build job. GitHub Actions has no workflow-level job cap, so
+  # a change that pushes the number past 20 must lower `max-parallel` or serialize jobs through
+  # `needs`, and make that check count only the jobs that can run at once. The only skipped jobs this check accepts are those of
   # FORK_PR, where every test job skips on purpose and the merge queue runs them before merge. A
   # test job the selection leaves out still runs its select step and reports success. Skipping the
   # tests a queue entry cannot affect is safe only because .asf.yaml sets the merge queue's
@@ -2397,6 +2561,8 @@ jobs:
     if: ${{ always() && !(github.event_name == 'push' && github.repository == 'apache/hudi' && !startsWith(github.ref, 'refs/heads/release-') && github.ref != 'refs/heads/branch-0.x') && !(github.event_name == 'schedule' && github.repository != 'apache/hudi') }}
     permissions: {}
     needs:
+      - build-java17
+      - build-java11
       - test-spark-client-and-hadoop-common
       - test-utilities-streamer
       - test-utilities-rest-hadoop-mr-java-client

@@ -20,6 +20,14 @@ description: >-
   Decides whether the calling test job of bot.yml can be affected by the change under test. Every
   later step of the job runs only when the output `run` is 'true'.
 
+inputs:
+  jobs:
+    description: >-
+      For a build job: the ids of the test jobs that need it, space-separated. The build runs when
+      any of them runs. A test job leaves it empty.
+    required: false
+    default: ''
+
 outputs:
   run:
     description: >-
@@ -41,6 +49,7 @@ runs:
         REPOSITORY: ${{ github.repository }}
         BASE_SHA: ${{ github.event.merge_group.base_sha }}
         HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+        JOBS: ${{ inputs.jobs }}
       run: |
         # Anything but a clean decision to skip this job runs it.
         run=true
@@ -57,14 +66,20 @@ runs:
         elif decision=$(timeout 180 bash "$GITHUB_ACTION_PATH/skipped-jobs.sh" "$mode" 2> "$log"); then
           skipped=$(sed -n 1p <<< "$decision")
           reason=$(sed -n 2p <<< "$decision")
-          if [[ "$skipped" == *" $GITHUB_JOB "* ]]; then
-            run=false
-          fi
+          # A build job is skipped only when every test job it builds for is.
+          run=false
+          for job in ${JOBS:-$GITHUB_JOB}; do
+            if [[ "$skipped" != *" $job "* ]]; then
+              run=true
+            fi
+          done
         else
           status=$?
           reason="the selection failed with exit status $status: $(tail -n 1 "$log" 2> /dev/null)"
           cat "$log" 2> /dev/null || true
         fi
         echo "run=$run" >> "$GITHUB_OUTPUT"
-        if [ "$run" = true ]; then verdict='runs its tests'; else verdict='skips its tests'; fi
+        if [ -n "$JOBS" ]; then
+          if [ "$run" = true ]; then verdict="builds for $JOBS"; else verdict='skips its build'; fi
+        elif [ "$run" = true ]; then verdict='runs its tests'; else verdict='skips its tests'; fi
         echo "Test selection: $GITHUB_JOB $verdict ($reason)." | tee -a "$GITHUB_STEP_SUMMARY"
