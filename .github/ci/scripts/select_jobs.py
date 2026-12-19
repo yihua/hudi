@@ -55,9 +55,6 @@ JOB_MODULES = {
     'test-spark-java17-ftb': SPARK_JDK17,
     'test-spark-java17-scala-dml-1': SPARK_JDK17,
     'test-spark-java17-scala-dml-3': SPARK_JDK17,
-    'test-spark-java17-scala-dml-2': SPARK_JDK17,
-    # The SDP ScalaTest step of other-1 builds Spark 4.1 and runs hudi-integ-test/spark-pipelines.
-    'test-spark-java17-scala-other-1': SPARK_JDK17,
     'test-spark-java17-scala-other-2': SPARK_JDK17,
     'test-flink': ['hudi-flink-datasource/hudi-flink', 'hudi-examples/hudi-examples-flink'],
     # Its scala-2.12 entries package the whole reactor with -DdeployArtifacts=true, which enables the

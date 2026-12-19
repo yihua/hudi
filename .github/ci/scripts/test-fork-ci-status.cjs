@@ -723,7 +723,7 @@ test('select_jobs.py runs the SDP jobs on a change of hudi-integ-test/spark-pipe
   for (const job of ['validate-bundle-spark4', 'integration-tests']) {
     assert.ok(!skipped.includes(job), job);
   }
-  assert.ok(skipped.includes('test-spark-java17-scala-other-1'));
+  assert.ok(skipped.includes('test-spark-java17-scala-other-2'));
 });
 
 // Runs the action's step against local repositories served over file://, as the merge queue and
@@ -772,7 +772,7 @@ test('the select-tests action skips only the jobs a change cannot affect, and ru
     return { run: output === 'run=true\n', summary };
   };
   const FLINK = 'test-flink';
-  const SPARK = 'test-spark-java17-scala-other-1';
+  const SPARK = 'test-spark-java17-scala-other-2';
   try {
     fs.mkdirSync(upstream, { recursive: true });
     git(upstream, 'init', '-q');

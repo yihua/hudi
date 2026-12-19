@@ -77,15 +77,15 @@ env:
   SPARK_COMMON_MODULES: hudi-spark-datasource/hudi-spark,hudi-spark-datasource/hudi-spark-common
   JAVA_UT_FILTER1: -Dtest=!TestCOWDataSource,!TestMORDataSource,!TestHoodieFileSystemViews
   JAVA_UT_FILTER2: -Dtest=TestCOWDataSource,TestMORDataSource,TestHoodieFileSystemViews
-  JAVA_UT_FUNCTIONAL_FILTER: -Dtest=**/org/apache/hudi/functional/**/*,!TestCOWDataSource,!TestMORDataSource,!TestHoodieFileSystemViews
+  JAVA_UT_FUNCTIONAL_FILTER: -Dtest=**/org/apache/hudi/functional/**/*,!TestCOWDataSource,!TestMORDataSource,!TestHoodieFileSystemViews,!TestStructuredStreaming,!TestIncrementalReadWithFileGroupReader
+  # Run in scala-dml-1; must name the classes the filter above adds to its exclusions.
+  JAVA_UT_FUNCTIONAL_MOVED_FILTER: -Dtest=TestStructuredStreaming,TestIncrementalReadWithFileGroupReader
   JAVA_UT_NON_FUNCTIONAL_FILTER: -Dtest=!**/org/apache/hudi/functional/**/*
-  # Java FTA and FTB classes that run in scala-dml-3 and scala-other-1, whose Scala suites leave room; the
-  # ..._REST filters keep the remaining classes in fta and ftb. Each pair must list the same classes. A -Dtest
-  # of exclusions only would replace surefire's default includes and excludes, so the REST filters restate them.
+  # Java FTA classes that run in ut-functional, which leaves room; the REST filter keeps the remaining classes
+  # in fta. Both must list the same classes. A -Dtest of exclusions only would replace surefire's default
+  # includes and excludes, so the REST filter restates them.
   JAVA_FTA_MOVED_FILTER: -Dtest=TestHoodieBackedMetadata,TestDataSkippingWithUnreliableColStats
   JAVA_FTA_REST_FILTER: -Dtest=Test*,*Test,*Tests,*TestCase,!*$*,!TestHoodieBackedMetadata,!TestDataSkippingWithUnreliableColStats
-  JAVA_FTB_MOVED_FILTER: -Dtest=TestGlobalRecordLevelIndexTableVersionSix,TestPartitionStatsIndex
-  JAVA_FTB_REST_FILTER: -Dtest=Test*,*Test,*Tests,*TestCase,!*$*,!TestGlobalRecordLevelIndexTableVersionSix,!TestPartitionStatsIndex
   SCALA_TEST_DML_FILTER: -DwildcardSuites=org.apache.spark.sql.hudi.dml
   SCALA_TEST_DML1_FILTER: -DwildcardSuites=org.apache.spark.sql.hudi.dml.others,org.apache.spark.sql.hudi.ddl
   SCALA_TEST_DML3_FILTER: -DwildcardSuites=org.apache.spark.sql.hudi.dml.mergeinto
@@ -160,7 +160,7 @@ jobs:
         uses: ./.github/actions/select-tests
         with:
           jobs: >-
-            test-spark-java17-ut-functional test-spark-java17-ut-other test-spark-java17-ut-fat test-spark-java17-fta test-spark-java17-ftb test-spark-java17-scala-dml-1 test-spark-java17-scala-dml-3 test-spark-java17-scala-dml-2 test-spark-java17-scala-other-1 test-spark-java17-scala-other-2
+            test-spark-java17-ut-functional test-spark-java17-ut-other test-spark-java17-ut-fat test-spark-java17-fta test-spark-java17-ftb test-spark-java17-scala-dml-1 test-spark-java17-scala-dml-3 test-spark-java17-scala-other-2
       - name: Set up JDK 17
         if: steps.select.outputs.run == 'true'
         uses: actions/setup-java@v5
@@ -997,18 +997,18 @@ jobs:
 #          flags: spark-scala-tests
 #          token: ${{ secrets.CODECOV_TOKEN }}
 
-  # How the Spark JDK 17 jobs below are sharded, with the test-step seconds of run 50501242267 (fork,
-  # 2026-12-19, JaCoCo off as in the merge queue) before the last moves:
-  #   Java UT by package: org.apache.hudi.functional (1071 s) in ut-functional, the rest (1160 s) in
-  #   ut-other; the fat classes TestCOWDataSource, TestMORDataSource and TestHoodieFileSystemViews
-  #   (863 s) in ut-fat.
-  #   Java FTA (1466 s) and FTB (1321 s) in their own jobs, minus the classes of JAVA_FTA_MOVED_FILTER
-  #   (584 s in scala-dml-3 in run 50504751089, with TestDeferredRecordIndexInit, since moved back) and of
-  #   JAVA_FTB_MOVED_FILTER (443 s in scala-other-1, with TestPartitionStatsPruning, since moved back).
-  #   Java FTC (638 s) runs in scala-dml-2.
-  #   Scala by package: dml.others + ddl (907 s) | dml.mergeinto (686 s) | dml.insert + dml.schema
-  #   (599 s) | procedure (458 s) plus the own-SparkContext suites of the rest (224 s) | the rest of
-  #   SCALA_TEST_OTHERS_FILTER (822 s).
+  # How the Spark JDK 17 test steps are packed into eight jobs, with the step minutes of run 50546664790
+  # (fork, 2026-12-19, JaCoCo off as in the merge queue); each job comes to about 16-17 minutes:
+  #   fta: Java FTA (16.2) minus the classes of JAVA_FTA_MOVED_FILTER.
+  #   ftb: Java FTB (about 16.7).
+  #   ut-fat: Java UT of TestCOWDataSource, TestMORDataSource and TestHoodieFileSystemViews (9.9), Scala
+  #     dml.insert + dml.schema (6.5).
+  #   ut-functional: Java UT of org.apache.hudi.functional (11.0), Java FTA moved classes (5.0).
+  #   ut-other: Quickstart (0.6), Java UT of the other packages (10.7), Java FTC (4.8).
+  #   scala-dml-1: Scala dml.others + ddl (14.2), Java UT of JAVA_UT_FUNCTIONAL_MOVED_FILTER (about 1.9).
+  #   scala-dml-3: Scala dml.mergeinto (9.0), Scala procedure (6.7).
+  #   scala-other-2: the rest of the Scala packages, shared-session suites (10.6) then the suites that
+  #     build their own SparkContext (4.7).
   #   The Spark Connect (SDP) bundle harness and the SDP ScalaTest suite run in validate-bundle-spark4's
   #   Spark 4.1 entry, on the Spark 4.1 build that entry installs, so no test job builds Spark 4.1.
   # Re-measure before the next rebalance instead of moving packages on guesswork: these
@@ -1077,6 +1077,15 @@ jobs:
           SPARK_MODULES: ${{ matrix.sparkModules }}
         run:
           mvn test -Punit-tests -Pjava17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -DwildcardSuites=skipScalaTests "$JAVA_UT_FUNCTIONAL_FILTER" -Dsurefire.failIfNoSpecifiedTests=false -pl "hudi-common,$SPARK_COMMON_MODULES,$SPARK_MODULES" $MVN_ARGS $MVN_SKIP_CHECKS -Djacoco.skip=$JACOCO_SKIP
+      # Runs even if an earlier step failed.
+      - name: Java FTA - Spark (classes moved from fta)
+        if: ${{ !cancelled() && steps.select.outputs.run == 'true' && steps.build.outcome == 'success' }}
+        env:
+          SCALA_PROFILE: ${{ matrix.scalaProfile }}
+          SPARK_PROFILE: ${{ matrix.sparkProfile }}
+          SPARK_MODULES: ${{ matrix.sparkModules }}
+        run:
+          mvn test -Pfunctional-tests -Pjava17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" $JAVA_FTA_MOVED_FILTER -Dsurefire.failIfNoSpecifiedTests=false -pl "$SPARK_COMMON_MODULES,$SPARK_MODULES" $MVN_ARGS $MVN_SKIP_CHECKS -Djacoco.skip=$JACOCO_SKIP
       - name: Test timing summary
         if: always() && steps.select.outputs.run == 'true'
         run: python3 scripts/ci/test_timing_summary.py --title "${{ github.job }}"
@@ -1161,6 +1170,15 @@ jobs:
           SPARK_MODULES: ${{ matrix.sparkModules }}
         run:
           mvn test -Punit-tests -Pjava17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -DwildcardSuites=skipScalaTests "$JAVA_UT_NON_FUNCTIONAL_FILTER" -Dsurefire.failIfNoSpecifiedTests=false -pl "hudi-common,$SPARK_COMMON_MODULES,$SPARK_MODULES" $MVN_ARGS $MVN_SKIP_CHECKS -Djacoco.skip=$JACOCO_SKIP
+      # Runs even if an earlier step failed.
+      - name: Java FTC - Spark
+        if: ${{ !cancelled() && steps.select.outputs.run == 'true' && steps.build.outcome == 'success' }}
+        env:
+          SCALA_PROFILE: ${{ matrix.scalaProfile }}
+          SPARK_PROFILE: ${{ matrix.sparkProfile }}
+          SPARK_MODULES: ${{ matrix.sparkModules }}
+        run:
+          mvn test -Pfunctional-tests-c -Pjava17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -pl "$SPARK_COMMON_MODULES,$SPARK_MODULES" $MVN_ARGS $MVN_SKIP_CHECKS -Djacoco.skip=$JACOCO_SKIP
       - name: Test timing summary
         if: always() && steps.select.outputs.run == 'true'
         run: python3 scripts/ci/test_timing_summary.py --title "${{ github.job }}"
@@ -1234,6 +1252,23 @@ jobs:
           SPARK_MODULES: ${{ matrix.sparkModules }}
         run:
           mvn test -Punit-tests -Pjava17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -DwildcardSuites=skipScalaTests $JAVA_UT_FILTER2 -Dsurefire.failIfNoSpecifiedTests=false -pl "hudi-common,$SPARK_COMMON_MODULES,$SPARK_MODULES" $MVN_ARGS $MVN_SKIP_CHECKS -Djacoco.skip=$JACOCO_SKIP
+      # Runs even if an earlier step failed.
+      - name: Scala UT - Common & Spark (dml.insert, dml.schema)
+        if: ${{ !cancelled() && steps.select.outputs.run == 'true' && steps.build.outcome == 'success' }}
+        env:
+          SCALA_PROFILE: ${{ matrix.scalaProfile }}
+          SPARK_PROFILE: ${{ matrix.sparkProfile }}
+          SPARK_MODULES: ${{ matrix.sparkModules }}
+        run:
+          mvn test -Punit-tests -Pjava17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -Dtest=skipJavaTests $SCALA_TEST_DML2_FILTER -Dsurefire.failIfNoSpecifiedTests=false -pl "hudi-common,$SPARK_COMMON_MODULES,$SPARK_MODULES" $MVN_ARGS $MVN_SKIP_CHECKS -Djacoco.skip=$JACOCO_SKIP -Dhudi.spark.test.sharedSession=true -Dhudi.scalatest.parallel=true -Dhudi.scalatest.threads=2
+      - name: Scala FT - Spark (dml.insert, dml.schema)
+        if: ${{ !cancelled() && steps.select.outputs.run == 'true' && steps.build.outcome == 'success' }}
+        env:
+          SCALA_PROFILE: ${{ matrix.scalaProfile }}
+          SPARK_PROFILE: ${{ matrix.sparkProfile }}
+          SPARK_MODULES: ${{ matrix.sparkModules }}
+        run:
+          mvn test -Pfunctional-tests -Pjava17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -Dtest=skipJavaTests $SCALA_TEST_DML2_FILTER -Dsurefire.failIfNoSpecifiedTests=false -pl "$SPARK_COMMON_MODULES,$SPARK_MODULES" $MVN_ARGS $MVN_SKIP_CHECKS -Djacoco.skip=$JACOCO_SKIP -Dhudi.spark.test.sharedSession=true -Dhudi.scalatest.parallel=true -Dhudi.scalatest.threads=2
       - name: Test timing summary
         if: always() && steps.select.outputs.run == 'true'
         run: python3 scripts/ci/test_timing_summary.py --title "${{ github.job }}"
@@ -1379,7 +1414,7 @@ jobs:
           SPARK_PROFILE: ${{ matrix.sparkProfile }}
           SPARK_MODULES: ${{ matrix.sparkModules }}
         run:
-          mvn test -Pfunctional-tests-b -Pjava17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" $JAVA_FTB_REST_FILTER -Dsurefire.failIfNoSpecifiedTests=false -pl "$SPARK_COMMON_MODULES,$SPARK_MODULES" $MVN_ARGS $MVN_SKIP_CHECKS -Djacoco.skip=$JACOCO_SKIP
+          mvn test -Pfunctional-tests-b -Pjava17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -pl "$SPARK_COMMON_MODULES,$SPARK_MODULES" $MVN_ARGS $MVN_SKIP_CHECKS -Djacoco.skip=$JACOCO_SKIP
       - name: Test timing summary
         if: always() && steps.select.outputs.run == 'true'
         run: python3 scripts/ci/test_timing_summary.py --title "${{ github.job }}"
@@ -1393,7 +1428,7 @@ jobs:
           flags: spark-java-tests
           token: ${{ secrets.CODECOV_TOKEN }}
 
-  # sharedSession + parallel: this shard holds only HoodieSparkSqlTestBase suites, which share one SparkContext and run two at a time
+  # sharedSession + parallel: the Scala suites of this shard are all HoodieSparkSqlTestBase suites, which share one SparkContext and run two at a time
   test-spark-java17-scala-dml-1:
     if: *route
     needs: build-java17
@@ -1462,6 +1497,15 @@ jobs:
           SPARK_MODULES: ${{ matrix.sparkModules }}
         run:
           mvn test -Pfunctional-tests -Pjava17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -Dtest=skipJavaTests $SCALA_TEST_DML1_FILTER -Dsurefire.failIfNoSpecifiedTests=false -pl "$SPARK_COMMON_MODULES,$SPARK_MODULES" $MVN_ARGS $MVN_SKIP_CHECKS -Djacoco.skip=$JACOCO_SKIP -Dhudi.spark.test.sharedSession=true -Dhudi.scalatest.parallel=true -Dhudi.scalatest.threads=2
+      # The two classes JAVA_UT_FUNCTIONAL_FILTER leaves out; runs even if an earlier step failed.
+      - name: Java UT - functional package (classes moved from ut-functional)
+        if: ${{ !cancelled() && steps.select.outputs.run == 'true' && steps.build.outcome == 'success' }}
+        env:
+          SCALA_PROFILE: ${{ matrix.scalaProfile }}
+          SPARK_PROFILE: ${{ matrix.sparkProfile }}
+          SPARK_MODULES: ${{ matrix.sparkModules }}
+        run:
+          mvn test -Punit-tests -Pjava17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -DwildcardSuites=skipScalaTests $JAVA_UT_FUNCTIONAL_MOVED_FILTER -Dsurefire.failIfNoSpecifiedTests=false -pl "$SPARK_COMMON_MODULES,$SPARK_MODULES" $MVN_ARGS $MVN_SKIP_CHECKS -Djacoco.skip=$JACOCO_SKIP
       - name: Test timing summary
         if: always() && steps.select.outputs.run == 'true'
         run: python3 scripts/ci/test_timing_summary.py --title "${{ github.job }}"
@@ -1475,9 +1519,9 @@ jobs:
           flags: spark-scala-tests
           token: ${{ secrets.CODECOV_TOKEN }}
 
-  # sharedSession + parallel: this shard holds only HoodieSparkSqlTestBase suites, which share one SparkContext and run two at a time
+  # sharedSession + parallel: the Scala suites of this shard are all HoodieSparkSqlTestBase suites, which share one SparkContext and run two at a time
 
-  # The MERGE INTO suites, split from dml-1 to keep each Scala DML job near 20 minutes.
+  # The MERGE INTO and procedure suites.
   test-spark-java17-scala-dml-3:
     if: *route
     needs: build-java17
@@ -1546,173 +1590,9 @@ jobs:
           SPARK_MODULES: ${{ matrix.sparkModules }}
         run:
           mvn test -Pfunctional-tests -Pjava17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -Dtest=skipJavaTests $SCALA_TEST_DML3_FILTER -Dsurefire.failIfNoSpecifiedTests=false -pl "$SPARK_COMMON_MODULES,$SPARK_MODULES" $MVN_ARGS $MVN_SKIP_CHECKS -Djacoco.skip=$JACOCO_SKIP -Dhudi.spark.test.sharedSession=true -Dhudi.scalatest.parallel=true -Dhudi.scalatest.threads=2
-      - name: Java FTA - Spark (classes moved from fta)
-        if: steps.select.outputs.run == 'true'
-        env:
-          SCALA_PROFILE: ${{ matrix.scalaProfile }}
-          SPARK_PROFILE: ${{ matrix.sparkProfile }}
-          SPARK_MODULES: ${{ matrix.sparkModules }}
-        run:
-          mvn test -Pfunctional-tests -Pjava17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" $JAVA_FTA_MOVED_FILTER -Dsurefire.failIfNoSpecifiedTests=false -pl "$SPARK_COMMON_MODULES,$SPARK_MODULES" $MVN_ARGS $MVN_SKIP_CHECKS -Djacoco.skip=$JACOCO_SKIP
-      - name: Test timing summary
-        if: always() && steps.select.outputs.run == 'true'
-        run: python3 scripts/ci/test_timing_summary.py --title "${{ github.job }}"
-      - name: Generate merged coverage report
-        if: always() && steps.select.outputs.run == 'true' && github.event_name != 'merge_group'
-        run: ./scripts/jacoco/generate_merged_coverage_report.sh $GITHUB_WORKSPACE
-      - name: Upload coverage to Codecov
-        if: always() && steps.select.outputs.run == 'true' && github.event_name != 'merge_group'
-        uses: ./.github/actions/upload-coverage
-        with:
-          flags: spark-scala-tests
-          token: ${{ secrets.CODECOV_TOKEN }}
-
-  test-spark-java17-scala-dml-2:
-    if: *route
-    needs: build-java17
-    runs-on: ubuntu-24.04
-    timeout-minutes: 75
-    strategy:
-      matrix:
-        include:
-          # [CI-TRIM] to revisit for CI improvement
-#          - scalaProfile: "scala-2.13"
-#            sparkProfile: "spark3.5"
-#            sparkModules: "hudi-spark-datasource/hudi-spark3.5.x"
-#          - scalaProfile: "scala-2.13"
-#            sparkProfile: "spark4.0"
-#            sparkModules: "hudi-spark-datasource/hudi-spark4.0.x"
-#          - scalaProfile: "scala-2.13"
-#            sparkProfile: "spark4.1"
-#            sparkModules: "hudi-spark-datasource/hudi-spark4.1.x"
-          - scalaProfile: "scala-2.13"
-            sparkProfile: "spark4.2"
-            sparkModules: "hudi-spark-datasource/hudi-spark4.2.x"
-
-    steps:
-      - uses: actions/checkout@v5
-      - name: Select tests
-        id: select
-        uses: ./.github/actions/select-tests
-      - name: Set up JDK 17
-        if: steps.select.outputs.run == 'true'
-        uses: actions/setup-java@v5
-        with:
-          java-version: '17'
-          distribution: 'temurin'
-          architecture: x64
-      - name: Restore Maven repository
-        if: steps.select.outputs.run == 'true'
-        id: maven-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: *maven-cache-path
-          key: maven-${{ runner.os }}-build-java17-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
-          restore-keys: maven-${{ runner.os }}-build-java17-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
-      - name: Download the build
-        if: steps.select.outputs.run == 'true'
-        uses: actions/download-artifact@v4
-        with:
-          name: build-java17-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}
-          path: ${{ runner.temp }}/build
-      - name: Unpack the build
-        if: steps.select.outputs.run == 'true'
-        id: build
-        run: scripts/ci/build_output.sh unpack "$RUNNER_TEMP/build"
-      - name: Scala UT - Common & Spark (dml.insert, dml.schema)
-        if: steps.select.outputs.run == 'true'
-        env:
-          SCALA_PROFILE: ${{ matrix.scalaProfile }}
-          SPARK_PROFILE: ${{ matrix.sparkProfile }}
-          SPARK_MODULES: ${{ matrix.sparkModules }}
-        run:
-          mvn test -Punit-tests -Pjava17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -Dtest=skipJavaTests $SCALA_TEST_DML2_FILTER -Dsurefire.failIfNoSpecifiedTests=false -pl "hudi-common,$SPARK_COMMON_MODULES,$SPARK_MODULES" $MVN_ARGS $MVN_SKIP_CHECKS -Djacoco.skip=$JACOCO_SKIP -Dhudi.spark.test.sharedSession=true -Dhudi.scalatest.parallel=true -Dhudi.scalatest.threads=2
-      - name: Scala FT - Spark (dml.insert, dml.schema)
-        if: steps.select.outputs.run == 'true'
-        env:
-          SCALA_PROFILE: ${{ matrix.scalaProfile }}
-          SPARK_PROFILE: ${{ matrix.sparkProfile }}
-          SPARK_MODULES: ${{ matrix.sparkModules }}
-        run:
-          mvn test -Pfunctional-tests -Pjava17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -Dtest=skipJavaTests $SCALA_TEST_DML2_FILTER -Dsurefire.failIfNoSpecifiedTests=false -pl "$SPARK_COMMON_MODULES,$SPARK_MODULES" $MVN_ARGS $MVN_SKIP_CHECKS -Djacoco.skip=$JACOCO_SKIP -Dhudi.spark.test.sharedSession=true -Dhudi.scalatest.parallel=true -Dhudi.scalatest.threads=2
-      # Java FTC runs here, not in ut-fat: the dml.insert and dml.schema suites leave room.
-      - name: Java FTC - Spark
-        if: steps.select.outputs.run == 'true'
-        env:
-          SCALA_PROFILE: ${{ matrix.scalaProfile }}
-          SPARK_PROFILE: ${{ matrix.sparkProfile }}
-          SPARK_MODULES: ${{ matrix.sparkModules }}
-        run:
-          mvn test -Pfunctional-tests-c -Pjava17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -pl "$SPARK_COMMON_MODULES,$SPARK_MODULES" $MVN_ARGS $MVN_SKIP_CHECKS -Djacoco.skip=$JACOCO_SKIP
-      - name: Test timing summary
-        if: always() && steps.select.outputs.run == 'true'
-        run: python3 scripts/ci/test_timing_summary.py --title "${{ github.job }}"
-      - name: Generate merged coverage report
-        if: always() && steps.select.outputs.run == 'true' && github.event_name != 'merge_group'
-        run: ./scripts/jacoco/generate_merged_coverage_report.sh $GITHUB_WORKSPACE
-      - name: Upload coverage to Codecov
-        if: always() && steps.select.outputs.run == 'true' && github.event_name != 'merge_group'
-        uses: ./.github/actions/upload-coverage
-        with:
-          flags: spark-scala-tests
-          token: ${{ secrets.CODECOV_TOKEN }}
-
-
-  # sharedSession + parallel: this shard holds only HoodieSparkSqlTestBase suites, which share one SparkContext and run two at a time
-  test-spark-java17-scala-other-1:
-    if: *route
-    needs: build-java17
-    runs-on: ubuntu-24.04
-    timeout-minutes: 75
-    strategy:
-      matrix:
-        include:
-          # [CI-TRIM] to revisit for CI improvement
-#          - scalaProfile: "scala-2.13"
-#            sparkProfile: "spark3.5"
-#            sparkModules: "hudi-spark-datasource/hudi-spark3.5.x"
-#          - scalaProfile: "scala-2.13"
-#            sparkProfile: "spark4.0"
-#            sparkModules: "hudi-spark-datasource/hudi-spark4.0.x"
-#          - scalaProfile: "scala-2.13"
-#            sparkProfile: "spark4.1"
-#            sparkModules: "hudi-spark-datasource/hudi-spark4.1.x"
-          - scalaProfile: "scala-2.13"
-            sparkProfile: "spark4.2"
-            sparkModules: "hudi-spark-datasource/hudi-spark4.2.x"
-
-    steps:
-      - uses: actions/checkout@v5
-      - name: Select tests
-        id: select
-        uses: ./.github/actions/select-tests
-      - name: Set up JDK 17
-        if: steps.select.outputs.run == 'true'
-        uses: actions/setup-java@v5
-        with:
-          java-version: '17'
-          distribution: 'temurin'
-          architecture: x64
-      - name: Restore Maven repository
-        if: steps.select.outputs.run == 'true'
-        id: maven-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: *maven-cache-path
-          key: maven-${{ runner.os }}-build-java17-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
-          restore-keys: maven-${{ runner.os }}-build-java17-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
-      - name: Download the build
-        if: steps.select.outputs.run == 'true'
-        uses: actions/download-artifact@v4
-        with:
-          name: build-java17-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}
-          path: ${{ runner.temp }}/build
-      - name: Unpack the build
-        if: steps.select.outputs.run == 'true'
-        id: build
-        run: scripts/ci/build_output.sh unpack "$RUNNER_TEMP/build"
+      # Runs even if an earlier step failed.
       - name: Scala UT - Common & Spark (procedure)
-        if: steps.select.outputs.run == 'true'
+        if: ${{ !cancelled() && steps.select.outputs.run == 'true' && steps.build.outcome == 'success' }}
         env:
           SCALA_PROFILE: ${{ matrix.scalaProfile }}
           SPARK_PROFILE: ${{ matrix.sparkProfile }}
@@ -1720,31 +1600,13 @@ jobs:
         run:
           mvn test -Punit-tests -Pjava17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -Dtest=skipJavaTests $SCALA_TEST_OTHERS1_FILTER -Dsurefire.failIfNoSpecifiedTests=false -pl "hudi-common,$SPARK_COMMON_MODULES,$SPARK_MODULES" $MVN_ARGS $MVN_SKIP_CHECKS -Djacoco.skip=$JACOCO_SKIP -Dhudi.spark.test.sharedSession=true -Dhudi.scalatest.parallel=true -Dhudi.scalatest.threads=2
       - name: Scala FT - Spark (procedure)
-        if: steps.select.outputs.run == 'true'
+        if: ${{ !cancelled() && steps.select.outputs.run == 'true' && steps.build.outcome == 'success' }}
         env:
           SCALA_PROFILE: ${{ matrix.scalaProfile }}
           SPARK_PROFILE: ${{ matrix.sparkProfile }}
           SPARK_MODULES: ${{ matrix.sparkModules }}
         run:
           mvn test -Pfunctional-tests -Pjava17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -Dtest=skipJavaTests $SCALA_TEST_OTHERS1_FILTER -Dsurefire.failIfNoSpecifiedTests=false -pl "$SPARK_COMMON_MODULES,$SPARK_MODULES" $MVN_ARGS $MVN_SKIP_CHECKS -Djacoco.skip=$JACOCO_SKIP -Dhudi.spark.test.sharedSession=true -Dhudi.scalatest.parallel=true -Dhudi.scalatest.threads=2
-      # The Scala suites of scala-other-2's packages that build their own SparkContext (about 7 minutes);
-      # the shared-session suites of the same packages run in scala-other-2.
-      - name: Scala UT - remaining packages, own SparkContext
-        if: steps.select.outputs.run == 'true'
-        env:
-          SCALA_PROFILE: ${{ matrix.scalaProfile }}
-          SPARK_PROFILE: ${{ matrix.sparkProfile }}
-          SPARK_MODULES: ${{ matrix.sparkModules }}
-        run:
-          mvn test -Punit-tests -Pjava17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -Dtest=skipJavaTests -Dsurefire.failIfNoSpecifiedTests=false -pl "$SPARK_COMMON_MODULES,$SPARK_MODULES" $MVN_ARGS $MVN_SKIP_CHECKS -Djacoco.skip=$JACOCO_SKIP $SCALA_TEST_OTHERS2_FILTER -Dhudi.scalatest.tagsToExclude=org.apache.hudi.functional.SparkSQLCoreFlow,org.apache.spark.sql.hudi.common.SharedSessionSuite
-      - name: Java FTB - Spark (classes moved from ftb)
-        if: steps.select.outputs.run == 'true'
-        env:
-          SCALA_PROFILE: ${{ matrix.scalaProfile }}
-          SPARK_PROFILE: ${{ matrix.sparkProfile }}
-          SPARK_MODULES: ${{ matrix.sparkModules }}
-        run:
-          mvn test -Pfunctional-tests-b -Pjava17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" $JAVA_FTB_MOVED_FILTER -Dsurefire.failIfNoSpecifiedTests=false -pl "$SPARK_COMMON_MODULES,$SPARK_MODULES" $MVN_ARGS $MVN_SKIP_CHECKS -Djacoco.skip=$JACOCO_SKIP
       - name: Test timing summary
         if: always() && steps.select.outputs.run == 'true'
         run: python3 scripts/ci/test_timing_summary.py --title "${{ github.job }}"
@@ -1758,7 +1620,7 @@ jobs:
           flags: spark-scala-tests
           token: ${{ secrets.CODECOV_TOKEN }}
 
-  # sharedSession + parallel: the HoodieSparkSqlTestBase suites of these packages (tag SharedSessionSuite) share one SparkContext and run two at a time; the other suites of the same packages run in test-spark-java17-scala-other-1
+  # sharedSession + parallel: the HoodieSparkSqlTestBase suites of these packages (tag SharedSessionSuite) share one SparkContext and run two at a time; the other suites of the same packages run in the last test step, each with its own SparkContext
   test-spark-java17-scala-other-2:
     if: *route
     needs: build-java17
@@ -1827,6 +1689,15 @@ jobs:
           SPARK_MODULES: ${{ matrix.sparkModules }}
         run:
           mvn test -Pfunctional-tests -Pjava17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -Dtest=skipJavaTests $SCALA_TEST_OTHERS2_FILTER -Dsurefire.failIfNoSpecifiedTests=false -pl "$SPARK_COMMON_MODULES,$SPARK_MODULES" $MVN_ARGS $MVN_SKIP_CHECKS -Djacoco.skip=$JACOCO_SKIP -Dhudi.spark.test.sharedSession=true -Dhudi.scalatest.parallel=true -Dhudi.scalatest.threads=2 -DtagsToInclude=org.apache.spark.sql.hudi.common.SharedSessionSuite
+      # The suites of the same packages that build their own SparkContext; runs even if an earlier step failed.
+      - name: Scala UT - remaining packages, own SparkContext
+        if: ${{ !cancelled() && steps.select.outputs.run == 'true' && steps.build.outcome == 'success' }}
+        env:
+          SCALA_PROFILE: ${{ matrix.scalaProfile }}
+          SPARK_PROFILE: ${{ matrix.sparkProfile }}
+          SPARK_MODULES: ${{ matrix.sparkModules }}
+        run:
+          mvn test -Punit-tests -Pjava17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -Dtest=skipJavaTests -Dsurefire.failIfNoSpecifiedTests=false -pl "$SPARK_COMMON_MODULES,$SPARK_MODULES" $MVN_ARGS $MVN_SKIP_CHECKS -Djacoco.skip=$JACOCO_SKIP $SCALA_TEST_OTHERS2_FILTER -Dhudi.scalatest.tagsToExclude=org.apache.hudi.functional.SparkSQLCoreFlow,org.apache.spark.sql.hudi.common.SharedSessionSuite
       - name: Test timing summary
         if: always() && steps.select.outputs.run == 'true'
         run: python3 scripts/ci/test_timing_summary.py --title "${{ github.job }}"
@@ -2028,9 +1899,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     strategy:
-      # With validate-bundle-spark4, keeps Java CI within the ASF cap of 20 jobs at once; the third entry starts
-      # when the shortest of the first two ends, see java-ci-result.
-      max-parallel: 2
       matrix:
         include:
           # validate.sh only runs the Flink test on a Flink 2.x image (HUDI-8608), so the Spark,
@@ -2158,9 +2026,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     strategy:
-      # With validate-bundles, keeps Java CI within the ASF cap of 20 jobs at once (2 of its 3 instances, about
-      # 10 minutes each, run at once); see java-ci-result.
-      max-parallel: 2
       matrix:
         include:
           - scalaProfile: 'scala-2.13'
@@ -2585,8 +2450,7 @@ jobs:
   # `if: *route`, the select step right after checkout with every later step gated on it, and an
   # entry in JOB_MODULES of .github/ci/scripts/select_jobs.py. The ASF GitHub Actions policy
   # caps the jobs running at once in a workflow at 20 (15 recommended), counted across all
-  # matrices. The test jobs total 22 instances; `max-parallel` on validate-bundles and
-  # validate-bundle-spark4 holds back 1 each, so the test jobs can currently run 20 at once. A build job
+  # matrices. With no `max-parallel`, the test jobs can currently run 20 at once. A build job
   # runs before the test jobs that need it, never beside them, so it adds none while it builds for at least one.
   # test-fork-ci-status.cjs checks that number, counting `max-parallel` and the build jobs, and that
   # a test job waits on nothing but its build job. GitHub Actions has no workflow-level job cap, so
@@ -2617,9 +2481,7 @@ jobs:
       - test-spark-java17-fta
       - test-spark-java17-ftb
       - test-spark-java17-scala-dml-1
-      - test-spark-java17-scala-dml-2
       - test-spark-java17-scala-dml-3
-      - test-spark-java17-scala-other-1
       - test-spark-java17-scala-other-2
       - test-flink
       - validate-bundles
