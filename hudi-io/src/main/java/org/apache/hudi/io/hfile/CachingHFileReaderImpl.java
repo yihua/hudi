@@ -41,6 +41,7 @@ public class CachingHFileReaderImpl extends HFileReaderImpl {
   private static final Object CACHE_LOCK = new Object();
 
   private final String filePath;
+  private String fileIdentity;
 
   public CachingHFileReaderImpl(SeekableDataInputStream stream, long fileSize, String filePath, int cacheSize, int cacheTtlMinutes) {
     super(stream, fileSize);
@@ -80,8 +81,13 @@ public class CachingHFileReaderImpl extends HFileReaderImpl {
 
   @Override
   public HFileDataBlock instantiateHFileDataBlock(BlockIndexEntry blockToRead) throws IOException {
+    if (fileIdentity == null) {
+      // The path alone does not identify the file: a write that is rolled back and attempted again can create
+      // a file with other content at the same path, and its blocks can have the same offsets and sizes.
+      fileIdentity = filePath + "@" + fileInfo.getFileCreationTime();
+    }
     HFileBlockCache.BlockCacheKey cacheKey = new HFileBlockCache.BlockCacheKey(
-        filePath, blockToRead.getOffset(), blockToRead.getSize());
+        fileIdentity, blockToRead.getOffset(), blockToRead.getSize());
 
     try {
       HFileBlock block = GLOBAL_BLOCK_CACHE.getOrCompute(cacheKey, () -> super.instantiateHFileDataBlock(blockToRead));

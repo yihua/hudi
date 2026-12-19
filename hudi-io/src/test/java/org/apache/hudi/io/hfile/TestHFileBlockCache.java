@@ -19,9 +19,15 @@
 
 package org.apache.hudi.io.hfile;
 
+import org.apache.hudi.io.ByteArraySeekableDataInputStream;
+import org.apache.hudi.io.ByteBufferBackedInputStream;
+
 import org.junit.jupiter.api.Test;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.concurrent.Callable;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -137,6 +143,48 @@ public class TestHFileBlockCache {
 
     // 6. Final check: ensure the pre-existing block is still accessible
     assertSame(preExistingBlock, cache.getBlock(preExistingKey), "Pre-existing block should remain untouched.");
+  }
+
+  @Test
+  void testReaderDoesNotServeBlockOfReplacedFile() throws IOException {
+    byte[] firstFile = writeSingleBlockHFile(1L, "value1");
+    byte[] secondFile = writeSingleBlockHFile(2L, "value2");
+
+    BlockIndexEntry firstFileEntry;
+    HFileDataBlock firstFileBlock;
+    try (CachingHFileReaderImpl reader = openCachingReader(firstFile)) {
+      reader.initializeMetadata();
+      firstFileEntry = reader.getDataBlockIndexMap().values().iterator().next();
+      firstFileBlock = reader.instantiateHFileDataBlock(firstFileEntry);
+    }
+    try (CachingHFileReaderImpl reader = openCachingReader(firstFile)) {
+      reader.initializeMetadata();
+      assertSame(firstFileBlock, reader.instantiateHFileDataBlock(firstFileEntry));
+    }
+    try (CachingHFileReaderImpl reader = openCachingReader(secondFile)) {
+      reader.initializeMetadata();
+      BlockIndexEntry secondFileEntry = reader.getDataBlockIndexMap().values().iterator().next();
+      assertEquals(firstFileEntry.getOffset(), secondFileEntry.getOffset());
+      assertEquals(firstFileEntry.getSize(), secondFileEntry.getSize());
+      assertTrue(reader.seekTo());
+      KeyValue keyValue = reader.getKeyValue().get();
+      assertEquals("value2", new String(
+          keyValue.getBytes(), keyValue.getValueOffset(), keyValue.getValueLength(), StandardCharsets.UTF_8));
+    }
+  }
+
+  private static byte[] writeSingleBlockHFile(long fileCreationTime, String value) throws IOException {
+    ByteArrayOutputStream hfileBytes = new ByteArrayOutputStream();
+    try (HFileWriter writer = new HFileWriterImpl(
+        HFileContext.builder().fileCreationTime(fileCreationTime).build(), hfileBytes)) {
+      writer.append("key", value.getBytes(StandardCharsets.UTF_8));
+    }
+    return hfileBytes.toByteArray();
+  }
+
+  private static CachingHFileReaderImpl openCachingReader(byte[] hfile) {
+    return new CachingHFileReaderImpl(
+        new ByteArraySeekableDataInputStream(new ByteBufferBackedInputStream(hfile)), hfile.length, "/table/file.hfile", 10, 30);
   }
 
   /**
