@@ -81,7 +81,7 @@ class TestHFileReaderFactory {
 
     when(mockStorage.getPathInfo(mockPath)).thenReturn(mockPathInfo);
     when(mockPathInfo.getLength()).thenReturn(fileSizeBelow);
-    when(mockStorage.openSeekable(mockPath, false)).thenReturn(mockInputStream);
+    when(mockStorage.openSeekable(mockPath, 5, false)).thenReturn(mockInputStream);
     doAnswer(invocation -> {
       byte[] buffer = invocation.getArgument(0);
       System.arraycopy(testContent, 0, buffer, 0, Math.min(testContent.length, buffer.length));
@@ -100,7 +100,7 @@ class TestHFileReaderFactory {
 
     // Verify that content was downloaded (cache was used)
     verify(mockStorage, times(1)).getPathInfo(mockPath); // Once for size determination, which is reused for download
-    verify(mockStorage, times(1)).openSeekable(mockPath, false); // For content download
+    verify(mockStorage, times(1)).openSeekable(mockPath, 5, false); // For content download
     verify(mockInputStream, times(1)).readFully(any(byte[].class));
   }
 
@@ -201,7 +201,7 @@ class TestHFileReaderFactory {
   void testBuilder_WithoutPropertiesProvided_ShouldUseDefaultProperties() throws IOException {
     when(mockStorage.getPathInfo(mockPath)).thenReturn(mockPathInfo);
     when(mockPathInfo.getLength()).thenReturn(1024L);
-    when(mockStorage.openSeekable(mockPath, false)).thenReturn(mockInputStream);
+    when(mockStorage.openSeekable(mockPath, 1024, false)).thenReturn(mockInputStream);
 
     // Not providing properties, should use defaults
     HFileReaderFactory factory = HFileReaderFactory.builder()
