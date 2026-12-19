@@ -1848,6 +1848,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     strategy:
+      # With validate-bundle-spark4, keeps Java CI within the ASF cap of 20 jobs at once; the third entry starts
+      # when the shortest of the first two ends, see java-ci-result.
+      max-parallel: 2
       matrix:
         include:
           # validate.sh only runs the Flink test on a Flink 2.x image (HUDI-8608), so the Spark,
@@ -1972,9 +1975,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     strategy:
-      # Keeps Java CI within the ASF cap of 20 jobs at once (its 3 instances, about 10 minutes each, run one
-      # after another); see java-ci-result.
-      max-parallel: 1
+      # With validate-bundles, keeps Java CI within the ASF cap of 20 jobs at once (2 of its 3 instances, about
+      # 10 minutes each, run at once); see java-ci-result.
+      max-parallel: 2
       matrix:
         include:
           - scalaProfile: 'scala-2.13'
@@ -2378,8 +2381,8 @@ jobs:
   # `if: *route`, the select step right after checkout with every later step gated on it, and an
   # entry in JOB_MODULES of .github/ci/scripts/select_jobs.py. The ASF GitHub Actions policy
   # caps the jobs running at once in a workflow at 20 (15 recommended), counted across all
-  # matrices. The test jobs total 22 instances; `max-parallel` on validate-bundle-spark4 holds back 2,
-  # so the test jobs can currently run 20 at once.
+  # matrices. The test jobs total 22 instances; `max-parallel` on validate-bundles and
+  # validate-bundle-spark4 holds back 1 each, so the test jobs can currently run 20 at once.
   # test-fork-ci-status.cjs checks that number, counting `max-parallel`, and that no test job
   # waits on another. GitHub Actions has no workflow-level job cap, so a change that pushes the
   # number past 20 must lower `max-parallel` or serialize jobs through `needs`, and make that check
