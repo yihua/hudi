@@ -21,8 +21,11 @@
 #   build_output.sh pack <dir>    in the build job, after `mvn install`
 #   build_output.sh unpack <dir>  in a test job, before its `mvn test` steps
 #
-# The archives hold every target directory of the checkout, without the jars at its top, which
-# `mvn install` copied into the local repository, and the Hudi snapshots of the local repository.
+# The archives hold every target directory of the checkout and the Hudi snapshots of the local
+# repository. They leave out the jars at the top of a target directory, which `mvn install` copied
+# into the local repository, and target/lib, where the package phase copies a module's
+# dependencies for the scripts and integration tests that launch it (1.6 GB on the Spark 4 build);
+# no unit or functional test reads it.
 # Both keep the modification times of the build, so the generated sources stay older than the
 # classes compiled from them.
 #
@@ -42,7 +45,7 @@ case "$mode" in
     mkdir -p "$dir"
     start=$SECONDS
     (cd "$workspace" && find . -path ./.git -prune -o -type d -name target -prune -print | sort \
-      | while read -r target; do find "$target" -mindepth 1 -maxdepth 1 ! -name '*.jar'; done) > "$dir/workspace.list"
+      | while read -r target; do find "$target" -mindepth 1 -maxdepth 1 ! -name '*.jar' ! -name lib; done) > "$dir/workspace.list"
     (cd "$repository" && find org/apache/hudi -mindepth 2 -maxdepth 2 -type d -name '*-SNAPSHOT' | sort) > "$dir/repository.list"
     tar -C "$workspace" -I 'zstd -T0 -3' -cf "$dir/workspace.tar.zst" -T "$dir/workspace.list"
     tar -C "$repository" -I 'zstd -T0 -3' -cf "$dir/repository.tar.zst" -T "$dir/repository.list"
