@@ -67,7 +67,6 @@ import org.apache.flink.api.java.tuple.Tuple2;
 import org.apache.flink.configuration.Configuration;
 import org.apache.flink.configuration.JobManagerOptions;
 import org.apache.flink.connector.base.source.reader.fetcher.SplitFetcher;
-import org.apache.flink.core.execution.JobClient;
 import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
 import org.apache.flink.streaming.api.operators.SourceOperator;
@@ -4685,7 +4684,15 @@ public class ITTestHoodieDataSource {
     } catch (TimeoutException | ExecutionException ex) {
       // ignored
     }
-    tableResult.getJobClient().ifPresent(JobClient::cancel);
+    // cancel a still-running job and wait for it to end, so the next job of the test gets the slots
+    tableResult.getJobClient().ifPresent(jobClient -> {
+      try {
+        jobClient.cancel().get(30, TimeUnit.SECONDS);
+        tableResult.await(30, TimeUnit.SECONDS);
+      } catch (Exception ignored) {
+        // the job had already ended
+      }
+    });
     tEnv.executeSql("DROP TABLE IF EXISTS sink");
     return CollectSinkTableFactory.RESULT.values().stream()
         .flatMap(Collection::stream)
