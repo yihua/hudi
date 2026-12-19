@@ -128,6 +128,14 @@
             <scope>compile</scope>
         </dependency>
 
+        <!-- for the local file system of the tests; the modules under test bring their own Hadoop -->
+        <dependency>
+            <groupId>org.apache.hadoop</groupId>
+            <artifactId>hadoop-common</artifactId>
+            <version>${hadoop.version}</version>
+            <scope>provided</scope>
+        </dependency>
+
         <!-- hadoop tests -->
         <dependency>
             <groupId>org.apache.hadoop</groupId>
