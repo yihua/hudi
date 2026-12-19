@@ -50,7 +50,7 @@ JOB_MODULES = {
     'test-common-and-other-modules': None,
     'test-spark-java17-ut-functional': SPARK_JDK17,
     'test-spark-java17-ut-other': SPARK_JDK17 + ['hudi-examples/hudi-examples-spark'],
-    'test-spark-java17-ut-fat-and-ftc': SPARK_JDK17,
+    'test-spark-java17-ut-fat': SPARK_JDK17,
     'test-spark-java17-fta': SPARK_JDK17,
     'test-spark-java17-ftb': SPARK_JDK17,
     'test-spark-java17-scala-dml-1': SPARK_JDK17,
