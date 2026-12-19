@@ -26,7 +26,12 @@ import org.apache.hudi.storage.StorageConfiguration;
 import org.apache.hadoop.conf.Configuration;
 import org.junit.jupiter.api.Test;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
 import java.util.Map;
+import java.util.TreeMap;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -65,5 +70,40 @@ public class TestHadoopStorageConfiguration extends BaseTestStorageConfiguration
     // the inline conf is a copy; mutating it must not leak back into the source conf
     inlineConf.set("fs.s3a.access.key", "mutated");
     assertEquals("test-access-key", storageConf.getString("fs.s3a.access.key").get());
+  }
+
+  /**
+   * A Java serialization round trip keeps every property with its raw value: unexpanded variables, the keys a
+   * deprecated key sets, and empty values.
+   */
+  @Test
+  public void testSerializationKeepsRawProperties() throws Exception {
+    Configuration conf = new Configuration();
+    conf.set("hoodie.test.base", "/tmp/base");
+    conf.set("hoodie.test.path", "${hoodie.test.base}/table");
+    conf.set("hoodie.test.empty", "");
+    // deprecated name of fs.defaultFS
+    conf.set("fs.default.name", "file:///tmp");
+
+    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+    try (ObjectOutputStream out = new ObjectOutputStream(bytes)) {
+      out.writeObject(new HadoopStorageConfiguration(conf));
+    }
+    Configuration deserialized;
+    try (ObjectInputStream in = new ObjectInputStream(new ByteArrayInputStream(bytes.toByteArray()))) {
+      deserialized = ((HadoopStorageConfiguration) in.readObject()).unwrap();
+    }
+
+    assertEquals(rawProperties(conf), rawProperties(deserialized));
+    assertEquals("${hoodie.test.base}/table", deserialized.getRaw("hoodie.test.path"));
+    assertEquals("/tmp/base/table", deserialized.get("hoodie.test.path"));
+    assertEquals("", deserialized.get("hoodie.test.empty"));
+    assertEquals("file:///tmp", deserialized.get("fs.defaultFS"));
+  }
+
+  private static Map<String, String> rawProperties(Configuration conf) {
+    Map<String, String> properties = new TreeMap<>();
+    conf.iterator().forEachRemaining(entry -> properties.put(entry.getKey(), entry.getValue()));
+    return properties;
   }
 }
