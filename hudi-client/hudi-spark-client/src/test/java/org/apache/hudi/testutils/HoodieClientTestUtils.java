@@ -39,6 +39,7 @@ import org.apache.hudi.common.util.ReflectionUtils;
 import org.apache.hudi.config.HoodieWriteConfig;
 import org.apache.hudi.exception.HoodieException;
 import org.apache.hudi.hadoop.fs.HadoopFSUtils;
+import org.apache.hudi.hadoop.fs.NoForkLocalFileSystem;
 import org.apache.hudi.storage.HoodieStorage;
 import org.apache.hudi.storage.StoragePath;
 import org.apache.hudi.storage.hadoop.HadoopStorageConfiguration;
@@ -128,6 +129,8 @@ public class HoodieClientTestUtils {
       Field hadoopConfigurationField = sparkContext.getClass().getDeclaredField("_hadoopConfiguration");
       hadoopConfigurationField.setAccessible(true);
       Configuration testHadoopConfig = new Configuration(false);
+      // Not loaded from the test core-site.xml, since this configuration loads no resources.
+      testHadoopConfig.set("fs.file.impl", NoForkLocalFileSystem.class.getName());
       hadoopConfigurationField.set(sparkContext, testHadoopConfig);
     } catch (NoSuchFieldException | IllegalAccessException e) {
       log.warn(e.getMessage());
