@@ -2103,10 +2103,12 @@ jobs:
           FLINK_AVRO_VERSION: ${{ matrix.flinkAvroVersion }}
           FLINK_PARQUET_VERSION: ${{ matrix.flinkParquetVersion }}
           # -DdeployArtifacts=true turns on the release profile, which builds javadoc jars that no
-          # step uses. Only the scala-2.12/flink2.3 entry, which builds every module, keeps them, so
-          # a javadoc break still fails CI. The flag is passed only to skip: a module that sets
-          # maven.javadoc.skip itself, such as the native bundle when it is not built, keeps its value.
-          JAVADOC_ARG: ${{ (matrix.scalaProfile != 'scala-2.12' || matrix.flinkProfile != 'flink2.3') && '-Dmaven.javadoc.skip=true' || '' }}
+          # step uses. Only the scala-2.12/flink1.20 entry, which builds every module, keeps them, so
+          # a javadoc break still fails CI; it is the scala-2.12 entry with the shorter build, so the
+          # javadoc time lands on the entry that runs alone while the other two run one after another.
+          # The flag is passed only to skip: a module that sets maven.javadoc.skip itself, such as the
+          # native bundle when it is not built, keeps its value.
+          JAVADOC_ARG: ${{ (matrix.scalaProfile != 'scala-2.12' || matrix.flinkProfile != 'flink1.20') && '-Dmaven.javadoc.skip=true' || '' }}
         run: |
           if [ "$SCALA_PROFILE" == "scala-2.13" ]; then
             mvn clean package -T 2 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -DdeployArtifacts=true -DskipTests=true $JAVADOC_ARG $MVN_ARGS -pl packaging/hudi-hadoop-mr-bundle,packaging/hudi-spark-bundle,packaging/hudi-spark-native-bundle,packaging/hudi-utilities-bundle,packaging/hudi-utilities-slim-bundle,packaging/hudi-cli-bundle -am
