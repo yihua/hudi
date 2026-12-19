@@ -383,7 +383,11 @@ const withName = (github) => ({ ...github, workflow: ci.name });
 const group = (github) => interpolate(ci.workflow.concurrency.group, { github: withName(github) });
 const cancels = (github) => interpolate(ci.workflow.concurrency['cancel-in-progress'], { github: withName(github) });
 const jobIf = (job, github) => interpolate(ci.workflow.jobs[job].if, { github: withName(github), ...functions });
-const testJobs = Object.keys(ci.workflow.jobs).filter((job) => job !== ci.aggregate);
+// Every job but the aggregate is a build job, which some test job needs, or a test job.
+const jobs = Object.keys(ci.workflow.jobs).filter((job) => job !== ci.aggregate);
+const buildJobs = jobs.filter((job) => jobs.some((other) => ci.workflow.jobs[other].needs === job));
+const testJobs = jobs.filter((job) => !buildJobs.includes(job));
+const dependents = (build) => testJobs.filter((job) => ci.workflow.jobs[job].needs === build);
 // GitHub expressions resolve absent properties to an empty string.
 function context({
   event_name, repository = 'apache/hudi', ref = 'refs/heads/feature', sha = 'first',
@@ -406,26 +410,29 @@ const FORK_PR = "github.event_name == 'pull_request' && github.event.pull_reques
 const UPSTREAM_PUSH = "github.event_name == 'push' && github.repository == 'apache/hudi' && !startsWith(github.ref, 'refs/heads/release-') && github.ref != 'refs/heads/branch-0.x'";
 const FORK_SCHEDULE = "github.event_name == 'schedule' && github.repository != 'apache/hudi'";
 // PyYAML resolves the `*route` aliases, so every test job shows the expanded condition.
-test('every test job carries the route condition, and the aggregate job does not', () => {
+test('every build and test job carries the route condition, and the aggregate job does not', () => {
   assert.ok(testJobs.length > 1);
-  for (const job of testJobs) {
+  assert.ok(buildJobs.length > 0);
+  for (const job of jobs) {
     assert.equal(ci.workflow.jobs[job].if,
       '${{ !(' + FORK_PR + ') && !(' + UPSTREAM_PUSH + ') && !(' + FORK_SCHEDULE + ') }}', job);
-    assert.equal(ci.workflow.jobs[job].needs, undefined, job);
+  }
+  // A test job needs at most one build job, which needs nothing. A test job with the route
+  // condition and no status function runs only after its build job succeeded.
+  for (const job of buildJobs) assert.equal(ci.workflow.jobs[job].needs, undefined, job);
+  for (const job of testJobs) {
+    const needs = ci.workflow.jobs[job].needs;
+    assert.ok(needs === undefined || buildJobs.includes(needs), job);
   }
   const aggregate = ci.workflow.jobs[ci.aggregate];
   assert.equal(aggregate.if, '${{ always() && !(' + UPSTREAM_PUSH + ') && !(' + FORK_SCHEDULE + ') }}');
   assert.equal(aggregate.env.FORK_PR, '${{ ' + FORK_PR + ' }}');
-  // A test job missing from needs would never fail the aggregate.
-  assert.deepEqual([...aggregate.needs].sort(), [...testJobs].sort());
+  // A job missing from needs would never fail the aggregate.
+  assert.deepEqual([...aggregate.needs].sort(), [...jobs].sort());
 });
 // The ASF Actions policy caps the jobs running at once in a workflow at 20, across all matrices.
-test('the matrix-expanded test jobs stay within the ASF cap of 20 jobs at once', () => {
-  let total = 0;
-  for (const job of testJobs) {
-    // All test jobs start together. A test job that waited on another would not run at the same
-    // time as it, which this count does not model; extend it first.
-    assert.equal(ci.workflow.jobs[job].needs, undefined, job);
+test('the matrix-expanded jobs stay within the ASF cap of 20 jobs at once', () => {
+  const instancesAtOnce = (job) => {
     const strategy = ci.workflow.jobs[job].strategy;
     const matrix = strategy?.matrix;
     const axes = Object.keys(matrix || {}).filter((key) => !['include', 'exclude'].includes(key));
@@ -437,9 +444,19 @@ test('the matrix-expanded test jobs stay within the ASF cap of 20 jobs at once',
     } else {
       instances = matrix?.include ? matrix.include.length : 1;
     }
-    total += Math.min(instances, strategy?.['max-parallel'] ?? instances);
+    return Math.min(instances, strategy?.['max-parallel'] ?? instances);
+  };
+  // The jobs that need no other start together. A build job never runs at the same time as the
+  // test jobs that need it, so it adds only what it runs beyond them.
+  let total = 0;
+  for (const job of testJobs.filter((item) => ci.workflow.jobs[item].needs === undefined)) {
+    total += instancesAtOnce(job);
   }
-  assert.ok(total <= 20, 'test job instances at once: ' + total);
+  for (const build of buildJobs) {
+    const after = dependents(build).reduce((sum, job) => sum + instancesAtOnce(job), 0);
+    total += Math.max(instancesAtOnce(build), after);
+  }
+  assert.ok(total <= 20, 'job instances at once: ' + total);
   // The aggregate job's comment states the current number.
   const stated = /test jobs can currently run (\d+) at once/.exec(
     readFileSync(path.join(__dirname, '../../workflows/bot.yml'), 'utf8'));
@@ -509,7 +526,7 @@ for (const [name, github, tests, aggregate] of [
   ['manual run on an upstream branch', context({ event_name: 'workflow_dispatch' }), true, true],
 ]) {
   test('routes ' + name, () => {
-    for (const job of testJobs) assert.equal(jobIf(job, github), tests, job);
+    for (const job of jobs) assert.equal(jobIf(job, github), tests, job);
     assert.equal(jobIf(ci.aggregate, github), aggregate, ci.aggregate);
   });
 }
@@ -567,7 +584,7 @@ const selectStep = () => selectAction().runs.steps.find((item) => item.id === 's
 const selectScript = path.join(root, '.github/ci/scripts/select_jobs.py');
 const GATE = "steps.select.outputs.run == 'true'";
 
-test('every test job selects right after checkout and gates every later step on it', () => {
+test('every build and test job selects right after checkout and gates every later step on it', () => {
   // A hyphenated context property, such as steps.maven-cache, reads as a subtraction in JavaScript.
   const condition = (step) => {
     const whole = /^\s*\$\{\{([\s\S]*)\}\}\s*$/.exec(step.if);
@@ -589,10 +606,19 @@ test('every test job selects right after checkout and gates every later step on 
     }
   }
   const fns = { ...functions, endsWith: (text, suffix) => text.endsWith(suffix) };
-  for (const job of testJobs) {
+  for (const job of jobs) {
     const steps = ci.workflow.jobs[job].steps;
     assert.match(steps[0].uses, /^actions\/checkout@/, job);
-    assert.deepEqual(steps[1], { name: 'Select tests', id: 'select', uses: './.github/actions/select-tests' }, job);
+    // A build job selects for the test jobs that need it, and only for those.
+    const select = { name: 'Select tests', id: 'select', uses: './.github/actions/select-tests' };
+    if (buildJobs.includes(job)) {
+      const { with: inputs, ...rest } = steps[1];
+      assert.deepEqual(rest, select, job);
+      assert.deepEqual(Object.keys(inputs), ['jobs'], job);
+      assert.deepEqual(inputs.jobs.split(' ').sort(), dependents(job).sort(), job);
+    } else {
+      assert.deepEqual(steps[1], select, job);
+    }
     for (const step of steps.slice(2)) {
       const name = job + ': ' + step.name;
       assert.ok(step.if, name);
@@ -620,6 +646,7 @@ test('the select-tests action reads expressions only through env', () => {
     REPOSITORY: '${{ github.repository }}',
     BASE_SHA: '${{ github.event.merge_group.base_sha }}',
     HEAD_SHA: '${{ github.event.merge_group.head_sha }}',
+    JOBS: '${{ inputs.jobs }}',
   });
   assert.doesNotMatch(selectStep().run, /\$\{\{/);
 });
@@ -725,14 +752,14 @@ test('the select-tests action skips only the jobs a change cannot affect, and ru
     return git(repo, 'rev-parse', 'HEAD');
   };
   const script = selectStep().run;
-  const select = ({ event = 'merge_group', repository = 'apache/hudi', base = '', head = '', sha = head, workspace = upstream, job }) => {
+  const select = ({ event = 'merge_group', repository = 'apache/hudi', base = '', head = '', sha = head, workspace = upstream, job, builds = '' }) => {
     const work = fs.mkdtempSync(path.join(tmp, 'run-'));
     const files = { GITHUB_OUTPUT: path.join(work, 'output'), GITHUB_STEP_SUMMARY: path.join(work, 'summary') };
     const stdout = execFileSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', script], {
       cwd: workspace, stdio: 'pipe', env: {
         ...env, ...files, EVENT_NAME: event, REPOSITORY: repository, BASE_SHA: base, HEAD_SHA: head,
         GITHUB_ACTION_PATH: actionDir, GITHUB_SERVER_URL: 'file://' + tmp, GITHUB_REPOSITORY: repository,
-        GITHUB_SHA: sha, GITHUB_WORKSPACE: workspace, GITHUB_JOB: job, RUNNER_TEMP: work,
+        GITHUB_SHA: sha, GITHUB_WORKSPACE: workspace, GITHUB_JOB: job, RUNNER_TEMP: work, JOBS: builds,
       }, encoding: 'utf8',
     });
     const output = readFileSync(files.GITHUB_OUTPUT, 'utf8');
@@ -781,6 +808,12 @@ test('the select-tests action skips only the jobs a change cannot affect, and ru
         assert.equal(run, runs, name + ': ' + job);
         assert.ok(summary.includes(job + (runs ? ' runs its tests' : ' skips its tests')), summary);
         assert.ok(summary.includes(reason), name + ': ' + summary);
+      }
+      // A build job builds when any test job it builds for runs.
+      for (const [builds, runs] of [[SPARK, spark], [FLINK + ' ' + SPARK, flink || spark]]) {
+        const { run, summary } = select({ base, head, job: 'build', builds });
+        assert.equal(run, runs, name + ': build for ' + builds);
+        assert.ok(summary.includes('build ' + (runs ? 'builds for ' + builds : 'skips its build')), summary);
       }
     }
     // A failed fetch runs the job.
