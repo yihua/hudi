@@ -26,8 +26,10 @@
 # into the local repository, and target/lib, where the package phase copies a module's
 # dependencies for the scripts and integration tests that launch it (1.6 GB on the Spark 4 build);
 # no unit or functional test reads it.
-# Both keep the modification times of the build, so the generated sources stay older than the
-# classes compiled from them.
+# Both keep the modification times of the build to the nanosecond (POSIX format; the default GNU
+# format rounds them to the second), so the generated sources stay older than the classes compiled
+# from them. scala-maven-plugin recompiles a module whose source is as new as its last compilation,
+# and ANTLR writes the parsers of hudi-spark and hudi-spark4.x in the second before it compiles.
 #
 # A test job checks the sources out after the build job compiled them, so they are newer than the
 # classes. maven-compiler-plugin recompiles a module with a source newer than its class, and
@@ -47,8 +49,8 @@ case "$mode" in
     (cd "$workspace" && find . -path ./.git -prune -o -type d -name target -prune -print | sort \
       | while read -r target; do find "$target" -mindepth 1 -maxdepth 1 ! -name '*.jar' ! -name lib; done) > "$dir/workspace.list"
     (cd "$repository" && find org/apache/hudi -mindepth 2 -maxdepth 2 -type d -name '*-SNAPSHOT' | sort) > "$dir/repository.list"
-    tar -C "$workspace" -I 'zstd -T0 -3' -cf "$dir/workspace.tar.zst" -T "$dir/workspace.list"
-    tar -C "$repository" -I 'zstd -T0 -3' -cf "$dir/repository.tar.zst" -T "$dir/repository.list"
+    tar --format=posix -C "$workspace" -I 'zstd -T0 -3' -cf "$dir/workspace.tar.zst" -T "$dir/workspace.list"
+    tar --format=posix -C "$repository" -I 'zstd -T0 -3' -cf "$dir/repository.tar.zst" -T "$dir/repository.list"
     echo "Packed $(wc -l < "$dir/workspace.list") target entries and $(wc -l < "$dir/repository.list") snapshots in $((SECONDS - start)) s:"
     ls -l "$dir"
     ;;
