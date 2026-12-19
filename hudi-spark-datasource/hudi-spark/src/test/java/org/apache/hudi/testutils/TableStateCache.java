@@ -20,6 +20,7 @@ package org.apache.hudi.testutils;
 
 import org.junit.jupiter.api.extension.AfterAllCallback;
 import org.junit.jupiter.api.extension.BeforeAllCallback;
+import org.junit.jupiter.api.extension.BeforeEachCallback;
 import org.junit.jupiter.api.extension.ExtensionContext;
 
 import java.io.IOException;
@@ -63,6 +64,8 @@ public final class TableStateCache {
 
   private final Path root;
   private final Map<String, Path> states = new HashMap<>();
+  private final List<String> trace = new ArrayList<>();
+  private String currentTest = "";
   private int written;
   private int restored;
 
@@ -92,6 +95,7 @@ public final class TableStateCache {
       deleteContents(table);
       copyTree(state, table);
       restored++;
+      trace.add(currentTest + " restored " + state.getFileName());
       return true;
     }
     write.run();
@@ -99,6 +103,7 @@ public final class TableStateCache {
     copyTree(table, saved);
     states.put(key, saved);
     written++;
+    trace.add(currentTest + " wrote " + saved.getFileName());
     return false;
   }
 
@@ -175,11 +180,19 @@ public final class TableStateCache {
   /**
    * Creates the cache of a test class before its first test and deletes the saved states after its last.
    */
-  public static final class Extension implements BeforeAllCallback, AfterAllCallback {
+  public static final class Extension implements BeforeAllCallback, BeforeEachCallback, AfterAllCallback {
     @Override
     public void beforeAll(ExtensionContext context) throws IOException {
       Class<?> testClass = context.getRequiredTestClass();
       CACHES.put(testClass, new TableStateCache(Files.createTempDirectory("table-states-" + testClass.getSimpleName())));
+    }
+
+    @Override
+    public void beforeEach(ExtensionContext context) {
+      TableStateCache cache = CACHES.get(context.getRequiredTestClass());
+      synchronized (cache) {
+        cache.currentTest = context.getRequiredTestMethod().getName() + context.getDisplayName();
+      }
     }
 
     @Override
@@ -188,7 +201,7 @@ public final class TableStateCache {
       TableStateCache cache = CACHES.remove(testClass);
       if (cache != null) {
         System.out.println("TableStateCache " + testClass.getSimpleName() + ": written=" + cache.written
-            + " restored=" + cache.restored);
+            + " restored=" + cache.restored + "\n  " + String.join("\n  ", cache.trace));
         deleteContents(cache.root);
         try {
           Files.deleteIfExists(cache.root);
