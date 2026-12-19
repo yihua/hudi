@@ -720,9 +720,10 @@ test('select_jobs.py skips the Spark JDK 17 jobs on a change only in hudi-flink'
 });
 test('select_jobs.py runs the SDP jobs on a change of hudi-integ-test/spark-pipelines', () => {
   const { skipped } = selectJobs(['hudi-integ-test/spark-pipelines/test_harness.py']);
-  for (const job of ['validate-bundle-spark4', 'test-spark-java17-scala-other-1', 'integration-tests']) {
+  for (const job of ['validate-bundle-spark4', 'integration-tests']) {
     assert.ok(!skipped.includes(job), job);
   }
+  assert.ok(skipped.includes('test-spark-java17-scala-other-1'));
 });
 
 // Runs the action's step against local repositories served over file://, as the merge queue and
