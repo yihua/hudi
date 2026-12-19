@@ -56,11 +56,13 @@ import java.util.stream.Stream;
  * <p>The write parameters must name everything the write depends on besides the table state: options, operation,
  * save mode and input data. A test whose input is random or depends on state outside the table must not use it.
  *
- * <p>Register {@link Extension} on the test class; the saved states are deleted after the class finishes.
+ * <p>Register {@link Extension} on the test class; the saved states are deleted after the class finishes. Run with
+ * {@code -Dhudi.test.reuseTableStates=false} to write every state, for comparison.
  */
 public final class TableStateCache {
 
   private static final Map<Class<?>, TableStateCache> CACHES = new ConcurrentHashMap<>();
+  private static final boolean ENABLED = Boolean.parseBoolean(System.getProperty("hudi.test.reuseTableStates", "true"));
 
   private final Path root;
   private final Map<String, Path> states = new HashMap<>();
@@ -88,6 +90,11 @@ public final class TableStateCache {
    * @return true if the state was restored instead of written
    */
   public synchronized boolean writeOrRestore(String basePath, String writeParams, Runnable write) {
+    if (!ENABLED) {
+      write.run();
+      written++;
+      return false;
+    }
     Path table = Paths.get(basePath);
     String key = fingerprint(table) + "\n" + writeParams;
     Path state = states.get(key);
