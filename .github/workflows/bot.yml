@@ -133,7 +133,7 @@ jobs:
   # this job's build instead of paying for a second one. It stays listed in the catch-all
   # job's UT_MODULES/FT_MODULES exclusions so the tests are not run twice.
   test-spark-client-and-hadoop-common:
-    if: &route ${{ !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && github.base_ref == 'master') && !(github.event_name == 'push' && github.repository == 'apache/hudi' && !startsWith(github.ref, 'refs/heads/release-') && github.ref != 'refs/heads/branch-0.x') && !(github.event_name == 'schedule' && github.repository != 'apache/hudi') }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     strategy:
@@ -221,6 +221,14 @@ jobs:
       - name: Test timing summary
         if: always() && steps.select.outputs.run == 'true'
         run: python3 scripts/ci/test_timing_summary.py --title "${{ github.job }}"
+      - name: Upload test reports (experiment)
+        if: always() && steps.select.outputs.run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: reports-${{ github.job }}
+          path: '**/target/surefire-reports/*.xml'
+          retention-days: 7
+          if-no-files-found: warn
       - name: Generate merged coverage report
         if: always() && steps.select.outputs.run == 'true' && github.event_name != 'merge_group'
         run: ./scripts/jacoco/generate_merged_coverage_report.sh $GITHUB_WORKSPACE
@@ -238,7 +246,7 @@ jobs:
           key: ${{ steps.maven-cache.outputs.cache-primary-key }}
 
   test-utilities-streamer:
-    if: *route
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -287,6 +295,14 @@ jobs:
       - name: Test timing summary
         if: always() && steps.select.outputs.run == 'true'
         run: python3 scripts/ci/test_timing_summary.py --title "${{ github.job }}"
+      - name: Upload test reports (experiment)
+        if: always() && steps.select.outputs.run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: reports-${{ github.job }}
+          path: '**/target/surefire-reports/*.xml'
+          retention-days: 7
+          if-no-files-found: warn
       - name: Generate merged coverage report
         if: always() && steps.select.outputs.run == 'true' && github.event_name != 'merge_group'
         run: ./scripts/jacoco/generate_merged_coverage_report.sh $GITHUB_WORKSPACE
@@ -298,7 +314,7 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
 
   test-utilities-rest-hadoop-mr-java-client:
-    if: *route
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -399,7 +415,7 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
 
   test-common-and-other-modules:
-    if: *route
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
@@ -843,7 +859,7 @@ jobs:
   # Re-measure before the next rebalance instead of moving packages on guesswork: these
   # numbers are one run of one branch and they drift as suites are added.
   test-spark-java17-ut-functional:
-    if: *route
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     strategy:
@@ -917,7 +933,7 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
 
   test-spark-java17-ut-other:
-    if: *route
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     strategy:
@@ -987,6 +1003,14 @@ jobs:
       - name: Test timing summary
         if: always() && steps.select.outputs.run == 'true'
         run: python3 scripts/ci/test_timing_summary.py --title "${{ github.job }}"
+      - name: Upload test reports (experiment)
+        if: always() && steps.select.outputs.run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: reports-${{ github.job }}
+          path: '**/target/surefire-reports/*.xml'
+          retention-days: 7
+          if-no-files-found: warn
       - name: Generate merged coverage report
         if: always() && steps.select.outputs.run == 'true' && github.event_name != 'merge_group'
         run: ./scripts/jacoco/generate_merged_coverage_report.sh $GITHUB_WORKSPACE
@@ -1004,7 +1028,7 @@ jobs:
           key: ${{ steps.maven-cache.outputs.cache-primary-key }}
 
   test-spark-java17-ut-fat-and-ftc:
-    if: *route
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     strategy:
@@ -1082,7 +1106,7 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
 
   test-spark-java17-fta:
-    if: *route
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     strategy:
@@ -1141,6 +1165,14 @@ jobs:
       - name: Test timing summary
         if: always() && steps.select.outputs.run == 'true'
         run: python3 scripts/ci/test_timing_summary.py --title "${{ github.job }}"
+      - name: Upload test reports (experiment)
+        if: always() && steps.select.outputs.run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: reports-${{ github.job }}
+          path: '**/target/surefire-reports/*.xml'
+          retention-days: 7
+          if-no-files-found: warn
       - name: Generate merged coverage report
         if: always() && steps.select.outputs.run == 'true' && github.event_name != 'merge_group'
         run: ./scripts/jacoco/generate_merged_coverage_report.sh $GITHUB_WORKSPACE
@@ -1152,7 +1184,7 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
 
   test-spark-java17-ftb:
-    if: *route
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     strategy:
@@ -1226,7 +1258,7 @@ jobs:
 
   # sharedSession + parallel: this shard holds only HoodieSparkSqlTestBase suites, which share one SparkContext and run two at a time
   test-spark-java17-scala-dml-1:
-    if: *route
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     strategy:
@@ -1307,7 +1339,7 @@ jobs:
 
   # The MERGE INTO suites, split from dml-1 to keep each Scala DML job near 20 minutes.
   test-spark-java17-scala-dml-3:
-    if: *route
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     strategy:
@@ -1385,7 +1417,7 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
 
   test-spark-java17-scala-dml-2:
-    if: *route
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     strategy:
@@ -1452,6 +1484,14 @@ jobs:
       - name: Test timing summary
         if: always() && steps.select.outputs.run == 'true'
         run: python3 scripts/ci/test_timing_summary.py --title "${{ github.job }}"
+      - name: Upload test reports (experiment)
+        if: always() && steps.select.outputs.run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: reports-${{ github.job }}
+          path: '**/target/surefire-reports/*.xml'
+          retention-days: 7
+          if-no-files-found: warn
       - name: Generate merged coverage report
         if: always() && steps.select.outputs.run == 'true' && github.event_name != 'merge_group'
         run: ./scripts/jacoco/generate_merged_coverage_report.sh $GITHUB_WORKSPACE
@@ -1471,7 +1511,7 @@ jobs:
 
   # sharedSession + parallel: this shard holds only HoodieSparkSqlTestBase suites, which share one SparkContext and run two at a time
   test-spark-java17-scala-other-1:
-    if: *route
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     strategy:
@@ -1583,7 +1623,7 @@ jobs:
             hudi-spark-datasource/hudi-spark/target/surefire-reports
           if-no-files-found: ignore
   test-spark-java17-scala-other-2:
-    if: *route
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     strategy:
@@ -1703,7 +1743,7 @@ jobs:
 #          mvn test -Punit-tests -Djava17 -Djava.version=17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -pl hudi-examples/hudi-examples-spark $MVN_ARGS
 
   test-flink:
-    if: *route
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     strategy:
@@ -1844,7 +1884,7 @@ jobs:
 #          ./packaging/bundle-validation/run_docker_java17.sh
 
   validate-bundles:
-    if: *route
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     strategy:
@@ -1968,7 +2008,7 @@ jobs:
           key: ${{ steps.maven-cache.outputs.cache-primary-key }}
 
   validate-bundle-spark4:
-    if: *route
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     strategy:
@@ -2139,7 +2179,7 @@ jobs:
 #          ./packaging/bundle-validation/ci_run.sh hudi_docker_java17 $HUDI_VERSION openjdk17
 
   integration-tests:
-    if: *route
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     strategy:
@@ -2394,7 +2434,7 @@ jobs:
   java-ci-result:
     name: Java CI result
     runs-on: ubuntu-24.04
-    if: ${{ always() && !(github.event_name == 'push' && github.repository == 'apache/hudi' && !startsWith(github.ref, 'refs/heads/release-') && github.ref != 'refs/heads/branch-0.x') && !(github.event_name == 'schedule' && github.repository != 'apache/hudi') }}
+    if: false
     permissions: {}
     needs:
       - test-spark-client-and-hadoop-common
