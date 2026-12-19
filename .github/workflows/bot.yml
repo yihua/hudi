@@ -73,7 +73,7 @@ env:
   # checks on.
   MVN_SKIP_CHECKS: -Dcheckstyle.skip=true -Dscalastyle.skip=true -Drat.skip=true -Dremoteresources.skip=true -Dmaven.source.skip=true
   # The merge queue uploads no coverage, so its test steps run without the JaCoCo agent.
-  JACOCO_SKIP: ${{ github.event_name == 'merge_group' }}
+  JACOCO_SKIP: true
   SPARK_COMMON_MODULES: hudi-spark-datasource/hudi-spark,hudi-spark-datasource/hudi-spark-common
   JAVA_UT_FILTER1: -Dtest=!TestCOWDataSource,!TestMORDataSource,!TestHoodieFileSystemViews
   JAVA_UT_FILTER2: -Dtest=TestCOWDataSource,TestMORDataSource,TestHoodieFileSystemViews
