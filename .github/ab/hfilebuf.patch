@@ -1,0 +1,16 @@
+diff --git a/hudi-common/src/main/java/org/apache/hudi/core/io/storage/HFileReaderFactory.java b/hudi-common/src/main/java/org/apache/hudi/core/io/storage/HFileReaderFactory.java
+index b7f2df04132bb..44a9b22ca10ee 100644
+--- a/hudi-common/src/main/java/org/apache/hudi/core/io/storage/HFileReaderFactory.java
++++ b/hudi-common/src/main/java/org/apache/hudi/core/io/storage/HFileReaderFactory.java
+@@ -106,7 +106,10 @@ public class HFileReaderFactory {
+         // Download the whole file if the file size is below a configured threshold
+         StoragePath path = fileSource.asLeft();
+         byte[] buffer;
+-        try (SeekableDataInputStream stream = storage.openSeekable(path, false)) {
++        // The file is read whole into an array of its size: open it with a small read buffer, not the default
++        // block size (32 MB on the local file system, allocated and zeroed on every open).
++        int readBufferSize = (int) Math.max(1L, Math.min(fileSize, 64 * 1024L));
++        try (SeekableDataInputStream stream = storage.openSeekable(path, readBufferSize, false)) {
+           buffer = new byte[(int) fileSize];
+           stream.readFully(buffer);
+         }

@@ -128,6 +128,11 @@ public class HoodieClientTestUtils {
       Field hadoopConfigurationField = sparkContext.getClass().getDeclaredField("_hadoopConfiguration");
       hadoopConfigurationField.setAccessible(true);
       Configuration testHadoopConfig = new Configuration(false);
+      // Experiment toggle (fta A/B): the file system class for the file scheme
+      String fileImpl = System.getenv("HUDI_TEST_FS_FILE_IMPL");
+      if (fileImpl != null) {
+        testHadoopConfig.set("fs.file.impl", fileImpl);
+      }
       hadoopConfigurationField.set(sparkContext, testHadoopConfig);
     } catch (NoSuchFieldException | IllegalAccessException e) {
       log.warn(e.getMessage());
