@@ -177,8 +177,8 @@ jobs:
           path: &maven-cache-path |
             ~/.m2/repository
             !~/.m2/repository/org/apache/hudi/*/*-SNAPSHOT
-          key: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
-          restore-keys: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
+          key: maven-${{ runner.os }}-build-java17-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-${{ runner.os }}-build-java17-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
       - name: Build Project
         if: steps.select.outputs.run == 'true'
         env:
@@ -205,6 +205,24 @@ jobs:
   # hudi-cli pulls in hudi-utilities-bundle and with it hudi-utilities, hudi-hadoop-mr and
   # hudi-java-client. -Pthrift-gen-source, which the utilities jobs built with, changes no module of
   # this reactor.
+      # The only save of this profile group's Maven cache, which its test jobs restore. Resolving every
+      # dependency and plugin of the modules built here, test scope included, gives the cache what the test
+      # jobs need; one cache per profile group keeps the repository under GitHub's 10 GB cache limit.
+      - name: Resolve test and plugin dependencies
+        if: steps.select.outputs.run == 'true' && steps.maven-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'schedule')
+        env:
+          SCALA_PROFILE: ${{ matrix.scalaProfile }}
+          SPARK_PROFILE: ${{ matrix.sparkProfile }}
+          SPARK_MODULES: ${{ matrix.sparkModules }}
+        run:
+          mvn dependency:go-offline -Pjava17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" $MVN_ARGS -am -pl "hudi-examples/hudi-examples-spark,hudi-common,$SPARK_COMMON_MODULES,$SPARK_MODULES"
+      - name: Save Maven repository
+        if: steps.select.outputs.run == 'true' && steps.maven-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'schedule')
+        uses: actions/cache/save@v4
+        with:
+          path: *maven-cache-path
+          key: ${{ steps.maven-cache.outputs.cache-primary-key }}
+
   build-java11:
     if: *route
     runs-on: ubuntu-24.04
@@ -237,8 +255,8 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: *maven-cache-path
-          key: maven-${{ runner.os }}-test-spark-client-and-hadoop-common-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ matrix.flinkProfile }}-${{ hashFiles('**/pom.xml') }}
-          restore-keys: maven-${{ runner.os }}-test-spark-client-and-hadoop-common-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ matrix.flinkProfile }}-
+          key: maven-${{ runner.os }}-build-java11-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ matrix.flinkProfile }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-${{ runner.os }}-build-java11-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ matrix.flinkProfile }}-
       - name: Build Project
         if: steps.select.outputs.run == 'true'
         env:
@@ -267,6 +285,24 @@ jobs:
   # not. hudi-cli's dependency closure is a superset of hudi-spark-client's, so it shares
   # this job's build instead of paying for a second one. It stays listed in the catch-all
   # job's UT_MODULES/FT_MODULES exclusions so the tests are not run twice.
+      # The only save of this profile group's Maven cache, which its test jobs restore. Resolving every
+      # dependency and plugin of the modules built here, test scope included, gives the cache what the test
+      # jobs need; one cache per profile group keeps the repository under GitHub's 10 GB cache limit.
+      - name: Resolve test and plugin dependencies
+        if: steps.select.outputs.run == 'true' && steps.maven-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'schedule')
+        env:
+          SCALA_PROFILE: ${{ matrix.scalaProfile }}
+          SPARK_PROFILE: ${{ matrix.sparkProfile }}
+          FLINK_PROFILE: ${{ matrix.flinkProfile }}
+        run:
+          mvn dependency:go-offline -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -D"$FLINK_PROFILE" -Phudi-platform-service -Pthrift-gen-source $MVN_ARGS -am -pl hudi-client/hudi-spark-client,hudi-cli,hudi-utilities,hudi-hadoop-mr,hudi-client/hudi-java-client
+      - name: Save Maven repository
+        if: steps.select.outputs.run == 'true' && steps.maven-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'schedule')
+        uses: actions/cache/save@v4
+        with:
+          path: *maven-cache-path
+          key: ${{ steps.maven-cache.outputs.cache-primary-key }}
+
   test-spark-client-and-hadoop-common:
     if: *route
     needs: build-java11
@@ -297,8 +333,8 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: *maven-cache-path
-          key: maven-${{ runner.os }}-test-spark-client-and-hadoop-common-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ matrix.flinkProfile }}-${{ hashFiles('**/pom.xml') }}
-          restore-keys: maven-${{ runner.os }}-test-spark-client-and-hadoop-common-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ matrix.flinkProfile }}-
+          key: maven-${{ runner.os }}-build-java11-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ matrix.flinkProfile }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-${{ runner.os }}-build-java11-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ matrix.flinkProfile }}-
       - name: Download the build
         if: steps.select.outputs.run == 'true'
         uses: actions/download-artifact@v4
@@ -364,12 +400,6 @@ jobs:
         with:
           flags: spark-client-hadoop-common
           token: ${{ secrets.CODECOV_TOKEN }}
-      - name: Save Maven repository
-        if: steps.select.outputs.run == 'true' && steps.maven-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'schedule')
-        uses: actions/cache/save@v4
-        with:
-          path: *maven-cache-path
-          key: ${{ steps.maven-cache.outputs.cache-primary-key }}
 
   test-utilities-streamer:
     if: *route
@@ -401,8 +431,8 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: *maven-cache-path
-          key: maven-${{ runner.os }}-test-common-and-other-modules-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ matrix.flinkProfile }}-${{ hashFiles('**/pom.xml') }}
-          restore-keys: maven-${{ runner.os }}-test-common-and-other-modules-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ matrix.flinkProfile }}-
+          key: maven-${{ runner.os }}-build-java11-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ matrix.flinkProfile }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-${{ runner.os }}-build-java11-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ matrix.flinkProfile }}-
       - name: Download the build
         if: steps.select.outputs.run == 'true'
         uses: actions/download-artifact@v4
@@ -464,8 +494,8 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: *maven-cache-path
-          key: maven-${{ runner.os }}-test-common-and-other-modules-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ matrix.flinkProfile }}-${{ hashFiles('**/pom.xml') }}
-          restore-keys: maven-${{ runner.os }}-test-common-and-other-modules-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ matrix.flinkProfile }}-
+          key: maven-${{ runner.os }}-build-java11-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ matrix.flinkProfile }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-${{ runner.os }}-build-java11-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ matrix.flinkProfile }}-
       - name: Download the build
         if: steps.select.outputs.run == 'true'
         uses: actions/download-artifact@v4
@@ -1024,8 +1054,8 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: *maven-cache-path
-          key: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
-          restore-keys: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
+          key: maven-${{ runner.os }}-build-java17-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-${{ runner.os }}-build-java17-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
       - name: Download the build
         if: steps.select.outputs.run == 'true'
         uses: actions/download-artifact@v4
@@ -1101,8 +1131,8 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: *maven-cache-path
-          key: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
-          restore-keys: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
+          key: maven-${{ runner.os }}-build-java17-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-${{ runner.os }}-build-java17-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
       - name: Download the build
         if: steps.select.outputs.run == 'true'
         uses: actions/download-artifact@v4
@@ -1140,15 +1170,6 @@ jobs:
         with:
           flags: spark-java-tests
           token: ${{ secrets.CODECOV_TOKEN }}
-      # The only save of the Spark 4 Maven cache, which build-java17 and every test-spark-java17-* job restore: this job builds
-      # the widest module set of them (it adds hudi-examples-spark), and one key per profile keeps the
-      # repository's caches under GitHub's 10 GB limit.
-      - name: Save Maven repository
-        if: steps.select.outputs.run == 'true' && steps.maven-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'schedule')
-        uses: actions/cache/save@v4
-        with:
-          path: *maven-cache-path
-          key: ${{ steps.maven-cache.outputs.cache-primary-key }}
 
   test-spark-java17-ut-fat:
     if: *route
@@ -1190,8 +1211,8 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: *maven-cache-path
-          key: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
-          restore-keys: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
+          key: maven-${{ runner.os }}-build-java17-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-${{ runner.os }}-build-java17-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
       - name: Download the build
         if: steps.select.outputs.run == 'true'
         uses: actions/download-artifact@v4
@@ -1263,8 +1284,8 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: *maven-cache-path
-          key: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
-          restore-keys: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
+          key: maven-${{ runner.os }}-build-java17-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-${{ runner.os }}-build-java17-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
       - name: Download the build
         if: steps.select.outputs.run == 'true'
         uses: actions/download-artifact@v4
@@ -1336,8 +1357,8 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: *maven-cache-path
-          key: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
-          restore-keys: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
+          key: maven-${{ runner.os }}-build-java17-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-${{ runner.os }}-build-java17-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
       - name: Download the build
         if: steps.select.outputs.run == 'true'
         uses: actions/download-artifact@v4
@@ -1410,8 +1431,8 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: *maven-cache-path
-          key: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
-          restore-keys: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
+          key: maven-${{ runner.os }}-build-java17-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-${{ runner.os }}-build-java17-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
       - name: Download the build
         if: steps.select.outputs.run == 'true'
         uses: actions/download-artifact@v4
@@ -1494,8 +1515,8 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: *maven-cache-path
-          key: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
-          restore-keys: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
+          key: maven-${{ runner.os }}-build-java17-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-${{ runner.os }}-build-java17-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
       - name: Download the build
         if: steps.select.outputs.run == 'true'
         uses: actions/download-artifact@v4
@@ -1583,8 +1604,8 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: *maven-cache-path
-          key: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
-          restore-keys: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
+          key: maven-${{ runner.os }}-build-java17-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-${{ runner.os }}-build-java17-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
       - name: Download the build
         if: steps.select.outputs.run == 'true'
         uses: actions/download-artifact@v4
@@ -1675,8 +1696,8 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: *maven-cache-path
-          key: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
-          restore-keys: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
+          key: maven-${{ runner.os }}-build-java17-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-${{ runner.os }}-build-java17-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
       - name: Download the build
         if: steps.select.outputs.run == 'true'
         uses: actions/download-artifact@v4
@@ -1775,8 +1796,8 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: *maven-cache-path
-          key: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
-          restore-keys: maven-${{ runner.os }}-test-spark-java17-ut-other-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
+          key: maven-${{ runner.os }}-build-java17-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-${{ runner.os }}-build-java17-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
       - name: Download the build
         if: steps.select.outputs.run == 'true'
         uses: actions/download-artifact@v4
@@ -2173,8 +2194,8 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: *maven-cache-path
-          key: maven-${{ runner.os }}-test-spark-java17-ut-other-scala-2.13-spark4.2-${{ hashFiles('**/pom.xml') }}
-          restore-keys: maven-${{ runner.os }}-test-spark-java17-ut-other-scala-2.13-spark4.2-
+          key: maven-${{ runner.os }}-build-java17-scala-2.13-spark4.2-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-${{ runner.os }}-build-java17-scala-2.13-spark4.2-
       - name: Build Project
         if: steps.select.outputs.run == 'true'
         env:
