@@ -1239,7 +1239,7 @@ jobs:
     if: ${{ !cancelled() }}
     needs: build-java17
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 75
     strategy:
       matrix:
         include:
@@ -1256,6 +1256,11 @@ jobs:
           - scalaProfile: "scala-2.13"
             sparkProfile: "spark4.2"
             sparkModules: "hudi-spark-datasource/hudi-spark4.2.x"
+            variant: base
+          - scalaProfile: "scala-2.13"
+            sparkProfile: "spark4.2"
+            sparkModules: "hudi-spark-datasource/hudi-spark4.2.x"
+            variant: cuts
 
     steps:
       - uses: actions/checkout@v5
@@ -1293,8 +1298,9 @@ jobs:
           SCALA_PROFILE: ${{ matrix.scalaProfile }}
           SPARK_PROFILE: ${{ matrix.sparkProfile }}
           SPARK_MODULES: ${{ matrix.sparkModules }}
+          VARIANT: ${{ matrix.variant }}
         run:
-          .github/ab/ftaab.sh
+          .github/ab/ftafull.sh
       - name: Test timing summary
         if: always() && steps.select.outputs.run == 'true'
         run: python3 scripts/ci/test_timing_summary.py --title "${{ github.job }}"
@@ -1310,7 +1316,7 @@ jobs:
         if: always() && steps.select.outputs.run == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: ftaab-${{ github.run_attempt }}
+          name: ftafull-${{ matrix.variant }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/ab
           retention-days: 7
 
