@@ -34,17 +34,21 @@ import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.config.ConfigResource;
 import org.apache.kafka.common.errors.TopicExistsException;
+import org.apache.kafka.common.errors.UnknownTopicOrPartitionException;
 import org.apache.kafka.common.serialization.StringSerializer;
 import org.testcontainers.kafka.ConfluentKafkaContainer;
 import org.testcontainers.utility.DockerImageName;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.concurrent.ExecutionException;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 import scala.Tuple2;
@@ -52,7 +56,7 @@ import scala.Tuple2;
 @Slf4j
 public class KafkaTestUtils {
   private static final DockerImageName KAFKA_IMAGE = DockerImageName.parse("confluentinc/cp-kafka:7.7.1");
-  private static final long TOPIC_DELETION_TIMEOUT_MS = 30000L;
+  private static final long TOPIC_METADATA_TIMEOUT_MS = 30000L;
   // One broker per JVM, shared by every test class that uses Kafka. Testcontainers removes it when the JVM exits.
   private static ConfluentKafkaContainer sharedKafkaContainer;
   private final List<String> createdTopics = new ArrayList<>();
@@ -81,20 +85,37 @@ public class KafkaTestUtils {
     Properties adminProps = new Properties();
     adminProps.put(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
     try (AdminClient adminClient = AdminClient.create(adminProps)) {
-      Set<String> topics = adminClient.listTopics().names().get();
-      if (topics.isEmpty()) {
-        return;
-      }
-      adminClient.deleteTopics(topics).all().get();
-      long deadline = System.currentTimeMillis() + TOPIC_DELETION_TIMEOUT_MS;
-      while (adminClient.listTopics().names().get().stream().anyMatch(topics::contains)) {
-        if (System.currentTimeMillis() > deadline) {
-          throw new IllegalStateException("Kafka topics were not deleted in time: " + topics);
-        }
-        Thread.sleep(100);
-      }
+      deleteTopicsAndWait(adminClient, adminClient.listTopics().names().get());
     } catch (Exception e) {
       throw new RuntimeException("Failed to delete the Kafka topics left by earlier tests", e);
+    }
+  }
+
+  /**
+   * Returns once the broker no longer lists the topics. Deletion is asynchronous and the test classes sharing the
+   * broker reuse topic names, so a topic created while an earlier deletion of the same name is pending can vanish.
+   */
+  private static void deleteTopicsAndWait(AdminClient adminClient, Collection<String> topics) throws Exception {
+    if (topics.isEmpty()) {
+      return;
+    }
+    try {
+      adminClient.deleteTopics(topics).all().get();
+    } catch (ExecutionException e) {
+      if (!(e.getCause() instanceof UnknownTopicOrPartitionException)) {
+        throw e;
+      }
+    }
+    waitForTopics(adminClient, names -> names.stream().noneMatch(topics::contains), "deleted: " + topics);
+  }
+
+  private static void waitForTopics(AdminClient adminClient, Predicate<Set<String>> condition, String expected) throws Exception {
+    long deadline = System.currentTimeMillis() + TOPIC_METADATA_TIMEOUT_MS;
+    while (!condition.test(adminClient.listTopics().names().get())) {
+      if (System.currentTimeMillis() > deadline) {
+        throw new IllegalStateException("Kafka topics were not " + expected + " in time");
+      }
+      Thread.sleep(100);
     }
   }
 
@@ -120,6 +141,7 @@ public class KafkaTestUtils {
       createdTopics.add(topic);
       NewTopic newTopic = new NewTopic(topic, numPartitions, (short) 1);
       adminClient.createTopics(Collections.singleton(newTopic)).all().get();
+      waitForTopics(adminClient, names -> names.contains(topic), "created: " + topic);
       if (properties != null) {
         adminClient.alterConfigs(
             Collections.singletonMap(new ConfigResource(ConfigResource.Type.TOPIC, topic),
@@ -168,7 +190,7 @@ public class KafkaTestUtils {
       return;
     }
     try (AdminClient adminClient = AdminClient.create(getAdminProps())) {
-      adminClient.deleteTopics(createdTopics).all().get();
+      deleteTopicsAndWait(adminClient, createdTopics);
       createdTopics.clear();
     } catch (Exception e) {
       log.warn("Failed to delete topics: {}", StringUtils.join(createdTopics, ","), e);
