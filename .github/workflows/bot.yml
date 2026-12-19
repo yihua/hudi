@@ -2124,26 +2124,27 @@ jobs:
       - name: Check no FFmpeg in utilities bundles
         if: steps.select.outputs.run == 'true'
         run: ./scripts/ci/check_no_ffmpeg_in_bundles.sh packaging/hudi-utilities-bundle/target/hudi-utilities-bundle_*.jar packaging/hudi-utilities-slim-bundle/target/hudi-utilities-slim-bundle_*.jar
-      - name: IT - Bundle Validation - OpenJDK 11
+      - name: IT - Bundle Validation - OpenJDK 11 and 17
         if: steps.select.outputs.run == 'true'
         env:
           FLINK_PROFILE: ${{ matrix.flinkProfile }}
           SPARK_PROFILE: ${{ matrix.sparkProfile }}
           SPARK_RUNTIME: ${{ matrix.sparkRuntime }}
           SCALA_PROFILE: ${{ matrix.scalaProfile }}
+        # The two runtimes use separate containers, so they run at once. ci_run.sh names its host
+        # directories by the second it starts, hence the pause between the two.
         run: |
           HUDI_VERSION=$(mvn help:evaluate -Dexpression=project.version -q -DforceStdout)
-          ./packaging/bundle-validation/ci_run.sh hudi_docker_java11 $HUDI_VERSION openjdk11
-      - name: IT - Bundle Validation - OpenJDK 17
-        if: steps.select.outputs.run == 'true'
-        env:
-          FLINK_PROFILE: ${{ matrix.flinkProfile }}
-          SPARK_PROFILE: ${{ matrix.sparkProfile }}
-          SPARK_RUNTIME: ${{ matrix.sparkRuntime }}
-          SCALA_PROFILE: ${{ matrix.scalaProfile }}
-        run: |
-          HUDI_VERSION=$(mvn help:evaluate -Dexpression=project.version -q -DforceStdout)
-          ./packaging/bundle-validation/ci_run.sh hudi_docker_java17 $HUDI_VERSION openjdk17
+          ./packaging/bundle-validation/ci_run.sh hudi_docker_java11 $HUDI_VERSION openjdk11 > "$RUNNER_TEMP/validate-java11.log" 2>&1 &
+          java11=$!
+          sleep 2
+          ./packaging/bundle-validation/ci_run.sh hudi_docker_java17 $HUDI_VERSION openjdk17 > "$RUNNER_TEMP/validate-java17.log" 2>&1 &
+          java17=$!
+          rc11=0; wait $java11 || rc11=$?
+          rc17=0; wait $java17 || rc17=$?
+          echo "::group::OpenJDK 11 (exit $rc11)"; cat "$RUNNER_TEMP/validate-java11.log"; echo "::endgroup::"
+          echo "::group::OpenJDK 17 (exit $rc17)"; cat "$RUNNER_TEMP/validate-java17.log"; echo "::endgroup::"
+          [ "$rc11" -eq 0 ] && [ "$rc17" -eq 0 ]
       - name: Save Maven repository
         if: steps.select.outputs.run == 'true' && (steps.maven-cache.outputs.cache-hit != 'true' && matrix.scalaProfile == 'scala-2.12' && matrix.flinkProfile == 'flink2.3' && (github.event_name == 'push' || github.event_name == 'schedule'))
         uses: actions/cache/save@v4
