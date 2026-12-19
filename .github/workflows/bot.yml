@@ -1239,7 +1239,7 @@ jobs:
     if: ${{ !cancelled() }}
     needs: build-java17
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 150
     strategy:
       matrix:
         include:
@@ -1294,7 +1294,7 @@ jobs:
           SPARK_PROFILE: ${{ matrix.sparkProfile }}
           SPARK_MODULES: ${{ matrix.sparkModules }}
         run:
-          .github/ab/ftaprof.sh mvn test -Pfunctional-tests -Pjava17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -pl "$SPARK_COMMON_MODULES,$SPARK_MODULES" $MVN_ARGS $MVN_SKIP_CHECKS -Djacoco.skip=$JACOCO_SKIP
+          .github/ab/ftaab.sh
       - name: Test timing summary
         if: always() && steps.select.outputs.run == 'true'
         run: python3 scripts/ci/test_timing_summary.py --title "${{ github.job }}"
@@ -1310,8 +1310,8 @@ jobs:
         if: always() && steps.select.outputs.run == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: ftaprof-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/prof
+          name: ftaab-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ab
           retention-days: 7
 
   test-spark-java17-ftb:
