@@ -135,7 +135,7 @@ jobs:
   # without reading its output. Its Maven cache key is that of a test job it builds for, the
   # key's writer, whose tests resolve what the build resolved.
   build-java17:
-    if: ${{ !cancelled() }}
+    if: &route ${{ !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && github.base_ref == 'master') && !(github.event_name == 'push' && github.repository == 'apache/hudi' && !startsWith(github.ref, 'refs/heads/release-') && github.ref != 'refs/heads/branch-0.x') && !(github.event_name == 'schedule' && github.repository != 'apache/hudi') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -200,7 +200,7 @@ jobs:
   # hudi-java-client. -Pthrift-gen-source, which the utilities jobs built with, changes no module of
   # this reactor.
   build-java11:
-    if: false
+    if: *route
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -262,7 +262,7 @@ jobs:
   # this job's build instead of paying for a second one. It stays listed in the catch-all
   # job's UT_MODULES/FT_MODULES exclusions so the tests are not run twice.
   test-spark-client-and-hadoop-common:
-    if: false
+    if: *route
     needs: build-java11
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -366,7 +366,7 @@ jobs:
           key: ${{ steps.maven-cache.outputs.cache-primary-key }}
 
   test-utilities-streamer:
-    if: false
+    if: *route
     needs: build-java11
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -429,7 +429,7 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
 
   test-utilities-rest-hadoop-mr-java-client:
-    if: false
+    if: *route
     needs: build-java11
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -532,7 +532,7 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
 
   test-common-and-other-modules:
-    if: false
+    if: *route
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
@@ -978,7 +978,7 @@ jobs:
   # Re-measure before the next rebalance instead of moving packages on guesswork: these
   # numbers are one run of one branch and they drift as suites are added.
   test-spark-java17-ut-functional:
-    if: false
+    if: *route
     needs: build-java17
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -1055,7 +1055,7 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
 
   test-spark-java17-ut-other:
-    if: false
+    if: *route
     needs: build-java17
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -1148,7 +1148,7 @@ jobs:
           key: ${{ steps.maven-cache.outputs.cache-primary-key }}
 
   test-spark-java17-ut-fat-and-ftc:
-    if: false
+    if: *route
     needs: build-java17
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -1229,7 +1229,7 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
 
   test-spark-java17-fta:
-    if: ${{ !cancelled() }}
+    if: *route
     needs: build-java17
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -1287,7 +1287,7 @@ jobs:
           SPARK_PROFILE: ${{ matrix.sparkProfile }}
           SPARK_MODULES: ${{ matrix.sparkModules }}
         run:
-          mvn test -Pfunctional-tests -Pjava17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -pl "$SPARK_COMMON_MODULES,$SPARK_MODULES" $MVN_ARGS $MVN_SKIP_CHECKS -Djacoco.skip=$JACOCO_SKIP -Dhudi.surefire.forkCount=3
+          mvn test -Pfunctional-tests -Pjava17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -pl "$SPARK_COMMON_MODULES,$SPARK_MODULES" $MVN_ARGS $MVN_SKIP_CHECKS -Djacoco.skip=$JACOCO_SKIP
       - name: Test timing summary
         if: always() && steps.select.outputs.run == 'true'
         run: python3 scripts/ci/test_timing_summary.py --title "${{ github.job }}"
@@ -1302,7 +1302,7 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
 
   test-spark-java17-ftb:
-    if: ${{ !cancelled() }}
+    if: *route
     needs: build-java17
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -1360,7 +1360,7 @@ jobs:
           SPARK_PROFILE: ${{ matrix.sparkProfile }}
           SPARK_MODULES: ${{ matrix.sparkModules }}
         run:
-          mvn test -Pfunctional-tests-b -Pjava17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -pl "$SPARK_COMMON_MODULES,$SPARK_MODULES" $MVN_ARGS $MVN_SKIP_CHECKS -Djacoco.skip=$JACOCO_SKIP -Dhudi.surefire.forkCount=3
+          mvn test -Pfunctional-tests-b -Pjava17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -pl "$SPARK_COMMON_MODULES,$SPARK_MODULES" $MVN_ARGS $MVN_SKIP_CHECKS -Djacoco.skip=$JACOCO_SKIP
       - name: Test timing summary
         if: always() && steps.select.outputs.run == 'true'
         run: python3 scripts/ci/test_timing_summary.py --title "${{ github.job }}"
@@ -1376,7 +1376,7 @@ jobs:
 
   # sharedSession + parallel: this shard holds only HoodieSparkSqlTestBase suites, which share one SparkContext and run two at a time
   test-spark-java17-scala-dml-1:
-    if: false
+    if: *route
     needs: build-java17
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -1460,7 +1460,7 @@ jobs:
 
   # The MERGE INTO suites, split from dml-1 to keep each Scala DML job near 20 minutes.
   test-spark-java17-scala-dml-3:
-    if: false
+    if: *route
     needs: build-java17
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -1541,7 +1541,7 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
 
   test-spark-java17-scala-dml-2:
-    if: false
+    if: *route
     needs: build-java17
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -1624,7 +1624,7 @@ jobs:
 
   # sharedSession + parallel: this shard holds only HoodieSparkSqlTestBase suites, which share one SparkContext and run two at a time
   test-spark-java17-scala-other-1:
-    if: ${{ !cancelled() }}
+    if: *route
     needs: build-java17
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -1716,7 +1716,7 @@ jobs:
 
   # sharedSession + parallel: the HoodieSparkSqlTestBase suites of these packages (tag SharedSessionSuite) share one SparkContext and run two at a time; the other suites of the same packages run in test-spark-java17-scala-other-1
   test-spark-java17-scala-other-2:
-    if: false
+    if: *route
     needs: build-java17
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -1839,7 +1839,7 @@ jobs:
 #          mvn test -Punit-tests -Djava17 -Djava.version=17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -pl hudi-examples/hudi-examples-spark $MVN_ARGS
 
   test-flink:
-    if: false
+    if: *route
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     strategy:
@@ -1980,7 +1980,7 @@ jobs:
 #          ./packaging/bundle-validation/run_docker_java17.sh
 
   validate-bundles:
-    if: false
+    if: *route
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     strategy:
@@ -2107,7 +2107,7 @@ jobs:
           key: ${{ steps.maven-cache.outputs.cache-primary-key }}
 
   validate-bundle-spark4:
-    if: false
+    if: *route
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     strategy:
@@ -2299,7 +2299,7 @@ jobs:
 #          ./packaging/bundle-validation/ci_run.sh hudi_docker_java17 $HUDI_VERSION openjdk17
 
   integration-tests:
-    if: false
+    if: *route
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     strategy:
@@ -2555,7 +2555,7 @@ jobs:
   java-ci-result:
     name: Java CI result
     runs-on: ubuntu-24.04
-    if: false
+    if: ${{ always() && !(github.event_name == 'push' && github.repository == 'apache/hudi' && !startsWith(github.ref, 'refs/heads/release-') && github.ref != 'refs/heads/branch-0.x') && !(github.event_name == 'schedule' && github.repository != 'apache/hudi') }}
     permissions: {}
     needs:
       - build-java17
