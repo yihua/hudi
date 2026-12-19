@@ -676,7 +676,7 @@ for (const [name, paths, runs] of [
   ['hudi-trino, which no job builds', ['hudi-trino/src/main/java/A.java'], []],
   // hudi-spark depends on ${hudi.spark.module}, and test-common-and-other-modules tests the shim.
   ['the Spark 3.5 shim', ['hudi-spark-datasource/hudi-spark3.5.x/src/main/scala/A.scala'],
-    testJobs.filter((job) => !job.startsWith('test-flink-'))],
+    testJobs.filter((job) => job !== 'test-flink')],
 ]) {
   test('select_jobs.py on a change of ' + name, () => {
     const { skipped } = selectJobs(paths);
@@ -686,7 +686,7 @@ for (const [name, paths, runs] of [
 test('select_jobs.py skips the Spark JDK 17 jobs on a change only in hudi-flink', () => {
   const { skipped, reason } = selectJobs(['hudi-flink-datasource/hudi-flink/src/main/java/A.java']);
   for (const job of spark17) assert.ok(skipped.includes(job), job);
-  for (const job of ['test-flink-1', 'test-flink-2', 'test-common-and-other-modules', 'validate-bundles']) {
+  for (const job of ['test-flink', 'test-common-and-other-modules', 'validate-bundles']) {
     assert.ok(!skipped.includes(job), job);
   }
   assert.equal(reason, 'changed modules: hudi-flink-datasource/hudi-flink');
@@ -743,7 +743,7 @@ test('the select-tests action skips only the jobs a change cannot affect, and ru
     assert.ok(stdout.endsWith(summary), stdout);
     return { run: output === 'run=true\n', summary };
   };
-  const FLINK = 'test-flink-1';
+  const FLINK = 'test-flink';
   const SPARK = 'test-spark-java17-scala-other-1';
   try {
     fs.mkdirSync(upstream, { recursive: true });

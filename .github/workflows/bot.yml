@@ -81,15 +81,11 @@ env:
   JAVA_UT_NON_FUNCTIONAL_FILTER: -Dtest=!**/org/apache/hudi/functional/**/*
   SCALA_TEST_DML_FILTER: -DwildcardSuites=org.apache.spark.sql.hudi.dml
   SCALA_TEST_DML1_FILTER: -DwildcardSuites=org.apache.spark.sql.hudi.dml.others
+  SCALA_TEST_DML3_FILTER: -DwildcardSuites=org.apache.spark.sql.hudi.dml.mergeinto
   SCALA_TEST_DML2_FILTER: -DwildcardSuites=org.apache.spark.sql.hudi.dml.insert,org.apache.spark.sql.hudi.dml.schema
   SCALA_TEST_OTHERS_FILTER: -DwildcardSuites=org.apache.hudi,org.apache.spark.hudi,org.apache.spark.sql.avro,org.apache.spark.sql.execution,org.apache.spark.sql.hive,org.apache.spark.sql.hudi.analysis,org.apache.spark.sql.hudi.blob,org.apache.spark.sql.hudi.catalog,org.apache.spark.sql.hudi.command,org.apache.spark.sql.hudi.common,org.apache.spark.sql.hudi.ddl,org.apache.spark.sql.hudi.procedure,org.apache.spark.sql.hudi.feature,org.apache.spark.sql.hudi.streaming
   SCALA_TEST_OTHERS1_FILTER: -DwildcardSuites=org.apache.spark.sql.hudi.procedure,org.apache.spark.sql.hudi.ddl
   SCALA_TEST_OTHERS2_FILTER: -DwildcardSuites=org.apache.hudi,org.apache.spark.hudi,org.apache.spark.sql.avro,org.apache.spark.sql.execution,org.apache.spark.sql.hive,org.apache.spark.sql.hudi.analysis,org.apache.spark.sql.hudi.blob,org.apache.spark.sql.hudi.catalog,org.apache.spark.sql.hudi.command,org.apache.spark.sql.hudi.common,org.apache.spark.sql.hudi.feature,org.apache.spark.sql.hudi.streaming
-  FLINK_IT_FILTER1: -Dit.test=ITTestHoodieDataSource
-  # An include is required next to the exclusion: a bare exclusion replaces failsafe's IT*
-  # include pattern with every test class, which ran hudi-flink's unit tests a second time here.
-  # The include repeats the integration-tests profile's **/IT*.java, so no IT class is left out.
-  FLINK_IT_FILTER2: -Dit.test=IT*,!ITTestHoodieDataSource
 
 # Three conditions route the jobs. GitHub expressions cannot be named, so the first test job
 # spells them out in full under the YAML anchor `route`, every other test job reuses it through
@@ -1307,6 +1303,86 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
 
   # sharedSession + parallel: this shard holds only HoodieSparkSqlTestBase suites, which share one SparkContext and run two at a time
+
+  # The MERGE INTO suites, split from dml-1 to keep each Scala DML job near 20 minutes.
+  test-spark-java17-scala-dml-3:
+    if: *route
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      matrix:
+        include:
+          # [CI-TRIM] to revisit for CI improvement
+#          - scalaProfile: "scala-2.13"
+#            sparkProfile: "spark3.5"
+#            sparkModules: "hudi-spark-datasource/hudi-spark3.5.x"
+#          - scalaProfile: "scala-2.13"
+#            sparkProfile: "spark4.0"
+#            sparkModules: "hudi-spark-datasource/hudi-spark4.0.x"
+#          - scalaProfile: "scala-2.13"
+#            sparkProfile: "spark4.1"
+#            sparkModules: "hudi-spark-datasource/hudi-spark4.1.x"
+          - scalaProfile: "scala-2.13"
+            sparkProfile: "spark4.2"
+            sparkModules: "hudi-spark-datasource/hudi-spark4.2.x"
+
+    steps:
+      - uses: actions/checkout@v5
+      - name: Select tests
+        id: select
+        uses: ./.github/actions/select-tests
+      - name: Set up JDK 17
+        if: steps.select.outputs.run == 'true'
+        uses: actions/setup-java@v5
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          architecture: x64
+      - name: Restore Maven repository
+        if: steps.select.outputs.run == 'true'
+        id: maven-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: *maven-cache-path
+          key: maven-${{ runner.os }}-test-spark-java17-scala-dml-2-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-${{ runner.os }}-test-spark-java17-scala-dml-2-${{ matrix.scalaProfile }}-${{ matrix.sparkProfile }}-
+      - name: Build Project
+        if: steps.select.outputs.run == 'true'
+        env:
+          SCALA_PROFILE: ${{ matrix.scalaProfile }}
+          SPARK_PROFILE: ${{ matrix.sparkProfile }}
+          SPARK_MODULES: ${{ matrix.sparkModules }}
+        run:
+          mvn clean install -T 2 -Pjava17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -DskipTests=true $MVN_ARGS $MVN_SKIP_CHECKS -am -pl "hudi-common,$SPARK_COMMON_MODULES,$SPARK_MODULES"
+      - name: Scala UT - Common & Spark (dml.mergeinto)
+        if: steps.select.outputs.run == 'true'
+        env:
+          SCALA_PROFILE: ${{ matrix.scalaProfile }}
+          SPARK_PROFILE: ${{ matrix.sparkProfile }}
+          SPARK_MODULES: ${{ matrix.sparkModules }}
+        run:
+          mvn test -Punit-tests -Pjava17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -Dtest=skipJavaTests $SCALA_TEST_DML3_FILTER -Dsurefire.failIfNoSpecifiedTests=false -pl "hudi-common,$SPARK_COMMON_MODULES,$SPARK_MODULES" $MVN_ARGS $MVN_SKIP_CHECKS -Djacoco.skip=$JACOCO_SKIP -Dhudi.spark.test.sharedSession=true -Dhudi.scalatest.parallel=true -Dhudi.scalatest.threads=2
+      - name: Scala FT - Spark (dml.mergeinto)
+        if: steps.select.outputs.run == 'true'
+        env:
+          SCALA_PROFILE: ${{ matrix.scalaProfile }}
+          SPARK_PROFILE: ${{ matrix.sparkProfile }}
+          SPARK_MODULES: ${{ matrix.sparkModules }}
+        run:
+          mvn test -Pfunctional-tests -Pjava17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -Dtest=skipJavaTests $SCALA_TEST_DML3_FILTER -Dsurefire.failIfNoSpecifiedTests=false -pl "$SPARK_COMMON_MODULES,$SPARK_MODULES" $MVN_ARGS $MVN_SKIP_CHECKS -Djacoco.skip=$JACOCO_SKIP -Dhudi.spark.test.sharedSession=true -Dhudi.scalatest.parallel=true -Dhudi.scalatest.threads=2
+      - name: Test timing summary
+        if: always() && steps.select.outputs.run == 'true'
+        run: python3 scripts/ci/test_timing_summary.py --title "${{ github.job }}"
+      - name: Generate merged coverage report
+        if: always() && steps.select.outputs.run == 'true' && github.event_name != 'merge_group'
+        run: ./scripts/jacoco/generate_merged_coverage_report.sh $GITHUB_WORKSPACE
+      - name: Upload coverage to Codecov
+        if: always() && steps.select.outputs.run == 'true' && github.event_name != 'merge_group'
+        uses: ./.github/actions/upload-coverage
+        with:
+          flags: spark-scala-tests
+          token: ${{ secrets.CODECOV_TOKEN }}
+
   test-spark-java17-scala-dml-2:
     if: *route
     runs-on: ubuntu-24.04
@@ -1660,7 +1736,7 @@ jobs:
 #        run:
 #          mvn test -Punit-tests -Djava17 -Djava.version=17 -D"$SCALA_PROFILE" -D"$SPARK_PROFILE" -pl hudi-examples/hudi-examples-spark $MVN_ARGS
 
-  test-flink-1:
+  test-flink:
     if: *route
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -1721,7 +1797,7 @@ jobs:
           FLINK_PARQUET_VERSION: ${{ matrix.flinkParquetVersion }}
         run:
           mvn test -Punit-tests -D"$SCALA_PROFILE" -D"$FLINK_PROFILE" -Davro.version="$FLINK_AVRO_VERSION" -Dparquet.version="$FLINK_PARQUET_VERSION" -pl hudi-examples/hudi-examples-flink $MVN_ARGS $MVN_SKIP_CHECKS
-      - name: Integration Test 1
+      - name: Integration Test
         env:
           SCALA_PROFILE: 'scala-2.12'
           FLINK_PROFILE: ${{ matrix.flinkProfile }}
@@ -1729,7 +1805,7 @@ jobs:
           FLINK_PARQUET_VERSION: ${{ matrix.flinkParquetVersion }}
         if: ${{ steps.select.outputs.run == 'true' && endsWith(env.FLINK_PROFILE, '2.3') }}
         run: |
-          mvn verify -Pintegration-tests -D"$SCALA_PROFILE" -D"$FLINK_PROFILE" -Davro.version="$FLINK_AVRO_VERSION" -Dparquet.version="$FLINK_PARQUET_VERSION" $FLINK_IT_FILTER1 -pl hudi-flink-datasource/hudi-flink $MVN_ARGS $MVN_SKIP_CHECKS -Djacoco.skip=$JACOCO_SKIP
+          mvn verify -Pintegration-tests -D"$SCALA_PROFILE" -D"$FLINK_PROFILE" -Davro.version="$FLINK_AVRO_VERSION" -Dparquet.version="$FLINK_PARQUET_VERSION" -pl hudi-flink-datasource/hudi-flink $MVN_ARGS $MVN_SKIP_CHECKS -Djacoco.skip=$JACOCO_SKIP
       # No coverage on merge-queue runs. Codecov files an upload from a gh-readonly-queue ref under
       # master, for a commit that may never land, and a group that succeeds would upload the same
       # commit twice: once from the queue run, once from the nightly master run.
@@ -1751,67 +1827,6 @@ jobs:
         with:
           path: *maven-cache-path
           key: ${{ steps.maven-cache.outputs.cache-primary-key }}
-
-  test-flink-2:
-    if: *route
-    runs-on: ubuntu-24.04
-    timeout-minutes: 75
-    strategy:
-      matrix:
-        include:
-          - flinkProfile: "flink2.3"
-            flinkAvroVersion: "1.11.4"
-            flinkParquetVersion: '1.15.2'
-    steps:
-      - uses: actions/checkout@v5
-      - name: Select tests
-        id: select
-        uses: ./.github/actions/select-tests
-      - name: Set up JDK 11
-        if: steps.select.outputs.run == 'true'
-        uses: actions/setup-java@v5
-        with:
-          java-version: '11'
-          distribution: 'temurin'
-          architecture: x64
-      - name: Restore Maven repository
-        if: steps.select.outputs.run == 'true'
-        id: maven-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: *maven-cache-path
-          key: maven-${{ runner.os }}-test-flink-1-${{ matrix.flinkProfile }}-${{ hashFiles('**/pom.xml') }}
-          restore-keys: maven-${{ runner.os }}-test-flink-1-${{ matrix.flinkProfile }}-
-      - name: Build Project
-        if: steps.select.outputs.run == 'true'
-        env:
-          SCALA_PROFILE: 'scala-2.12'
-          FLINK_PROFILE: ${{ matrix.flinkProfile }}
-          FLINK_AVRO_VERSION: ${{ matrix.flinkAvroVersion }}
-          FLINK_PARQUET_VERSION: ${{ matrix.flinkParquetVersion }}
-        run:
-          mvn clean install -T 2 -D"$SCALA_PROFILE" -D"$FLINK_PROFILE" -pl hudi-examples/hudi-examples-flink -am -Davro.version="$FLINK_AVRO_VERSION" -Dparquet.version="$FLINK_PARQUET_VERSION" -DskipTests=true $MVN_ARGS $MVN_SKIP_CHECKS
-      - name: Integration Test 2
-        env:
-          SCALA_PROFILE: 'scala-2.12'
-          FLINK_PROFILE: ${{ matrix.flinkProfile }}
-          FLINK_AVRO_VERSION: ${{ matrix.flinkAvroVersion }}
-          FLINK_PARQUET_VERSION: ${{ matrix.flinkParquetVersion }}
-        if: ${{ steps.select.outputs.run == 'true' && endsWith(env.FLINK_PROFILE, '2.3') }}
-        run: |
-          mvn verify -Pintegration-tests -D"$SCALA_PROFILE" -D"$FLINK_PROFILE" -Davro.version="$FLINK_AVRO_VERSION" -Dparquet.version="$FLINK_PARQUET_VERSION" $FLINK_IT_FILTER2 -pl hudi-flink-datasource/hudi-flink $MVN_ARGS $MVN_SKIP_CHECKS -Djacoco.skip=$JACOCO_SKIP
-      - name: Test timing summary
-        if: always() && steps.select.outputs.run == 'true'
-        run: python3 scripts/ci/test_timing_summary.py --title "${{ github.job }}"
-      - name: Generate merged coverage report
-        if: always() && steps.select.outputs.run == 'true' && endsWith(matrix.flinkProfile, '2.3') && github.event_name != 'merge_group'
-        run: ./scripts/jacoco/generate_merged_coverage_report.sh $GITHUB_WORKSPACE
-      - name: Upload coverage to Codecov
-        if: always() && steps.select.outputs.run == 'true' && endsWith(matrix.flinkProfile, '2.3') && github.event_name != 'merge_group'
-        uses: ./.github/actions/upload-coverage
-        with:
-          flags: flink-integration-tests
-          token: ${{ secrets.CODECOV_TOKEN }}
 
   # [CI-TRIM] to revisit for CI improvement
 #  docker-java17-test:
@@ -2394,10 +2409,10 @@ jobs:
       - test-spark-java17-ftb
       - test-spark-java17-scala-dml-1
       - test-spark-java17-scala-dml-2
+      - test-spark-java17-scala-dml-3
       - test-spark-java17-scala-other-1
       - test-spark-java17-scala-other-2
-      - test-flink-1
-      - test-flink-2
+      - test-flink
       - validate-bundles
       - validate-bundle-spark4
       - integration-tests

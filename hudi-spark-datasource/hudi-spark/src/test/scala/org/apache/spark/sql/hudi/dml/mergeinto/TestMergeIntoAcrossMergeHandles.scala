@@ -17,7 +17,7 @@
  * under the License.
  */
 
-package org.apache.spark.sql.hudi.dml.others
+package org.apache.spark.sql.hudi.dml.mergeinto
 
 import org.apache.hudi.config.HoodieIndexConfig
 

@@ -17,7 +17,7 @@
  * under the License.
  */
 
-package org.apache.spark.sql.hudi.dml.others
+package org.apache.spark.sql.hudi.dml.mergeinto
 
 import org.apache.hudi.{DataSourceWriteOptions, HoodieSparkUtils}
 import org.apache.hudi.HoodieSparkUtils.gteqSpark3_5
@@ -2176,7 +2176,7 @@ class TestMergeIntoTable2 extends HoodieSparkSqlTestBase {
             // Covered by test "Test MergeInto with more than once update actions"
 
             // Test case 2: When partial update feature is on, primary key column is not mandatory in the update
-            // assignment clause. Covered by test class org/apache/spark/sql/hudi/dml/TestPartialUpdateForMergeInto.scala.
+            // assignment clause. Covered by test class org/apache/spark/sql/hudi/dml/mergeinto/TestPartialUpdateForMergeInto.scala.
 
             // Test case 3: Precombine key column is not mandatory in the update assignment clause.
             val updateStatement =
