@@ -84,6 +84,42 @@ class TestUpdatesAsDeletesAndInsertsWithSql extends HoodieSparkSqlTestBase {
     }
   }
 
+  Seq("SIMPLE", "RECORD_INDEX").foreach { indexType =>
+    test(s"Test MERGE INTO with an update clause that leaves out the record key writing updates as deletes and inserts with $indexType index") {
+      withTable(indexType) { (tableName, tablePath) =>
+        // The record key takes the value the merge condition matches it to
+        spark.sql(
+          s"""
+             |merge into $tableName t
+             |using (select 1 as id, 'a1m' as name, 11.0 as price, 'p1' as dt, 'upd' as op
+             |  union all select 3, 'x', 0.0, 'p1', 'del' union all select 6, 'a6', 60.0, 'p2', 'ins') s
+             |on t.id = s.id
+             |when matched and s.op = 'del' then delete
+             |when matched then update set name = s.name, price = s.price, dt = s.dt
+             |when not matched then insert *
+           """.stripMargin)
+        spark.sql(
+          s"""
+             |merge into $tableName t
+             |using (select 4 as id, 'a4m' as name, 41.0 as price, 'p2' as dt union all select 7, 'x', 0.0, 'p2') s
+             |on t.id = s.id
+             |when matched then update set name = s.name, price = s.price, dt = s.dt
+           """.stripMargin)
+        val rows = Seq(Seq(1, "a1m", 11.0, "p1"), Seq(2, "a2", 20.0, "p1"), Seq(4, "a4m", 41.0, "p2"),
+          Seq(5, "a5", 50.0, "p2"), Seq(6, "a6", 60.0, "p2"))
+        checkAnswer(s"select id, name, price, dt from $tableName order by id")(rows: _*)
+        checkAnswer(s"select _hoodie_record_key from $tableName order by id")(
+          Seq("1"), Seq("2"), Seq("4"), Seq("5"), Seq("6"))
+        assertEquals(Seq("1", "3", "4"), positionalDeletes(tablePath))
+
+        withSQLConf(HoodieCompactionConfig.INLINE_COMPACT_NUM_DELTA_COMMITS.key -> "1") {
+          spark.sql(s"call run_compaction(op => 'run', table => '$tableName')")
+        }
+        checkAnswer(s"select id, name, price, dt from $tableName order by id")(rows: _*)
+      }
+    }
+  }
+
   Seq("GLOBAL_SIMPLE", "RECORD_INDEX").foreach { indexType =>
     test(s"Test MERGE INTO and UPDATE moving records across partitions writing updates as deletes and inserts with $indexType index") {
       withSQLConf(HoodieIndexConfig.RECORD_INDEX_UPDATE_PARTITION_PATH_ENABLE.key -> "true") {
@@ -247,11 +283,13 @@ class TestUpdatesAsDeletesAndInsertsWithSql extends HoodieSparkSqlTestBase {
         Seq(5, "a5", 50.0, "p2")),
       Seq("3")))
 
-  // A global index can merge a source record with the record it matches while it tags, which leaves a delete to the split
+  // A global index can merge a source record with the record it matches while it tags, which leaves a delete to the split.
+  // With the record index the split evaluates clauses that need no target field on the source record alone, so every
+  // case that needs one is run there
   Seq(("SIMPLE", true, targetConditionCases ++ targetAssignmentCases),
     ("SIMPLE", false, targetConditionCases ++ targetAssignmentCases.take(1)),
     ("GLOBAL_SIMPLE", true, targetConditionCases.take(1)),
-    ("RECORD_INDEX", true, targetConditionCases.take(1))).foreach { case (indexType, partitioned, cases) =>
+    ("RECORD_INDEX", true, targetConditionCases ++ targetAssignmentCases)).foreach { case (indexType, partitioned, cases) =>
     cases.foreach { mergeCase =>
       test(s"Test MERGE INTO with ${mergeCase.name} writing updates as deletes and inserts with $indexType index"
         + s" on a ${if (partitioned) "partitioned" else "non-partitioned"} table") {

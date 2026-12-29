@@ -53,6 +53,12 @@ public class HoodieEmptyRecord<T> extends HoodieRecord<T> {
     this.orderingVal = orderingVal;
   }
 
+  private HoodieEmptyRecord(HoodieEmptyRecord<T> record) {
+    super(record);
+    this.type = record.type;
+    this.orderingVal = record.orderingVal;
+  }
+
   @Override
   public T getData() {
     return null;
@@ -65,7 +71,8 @@ public class HoodieEmptyRecord<T> extends HoodieRecord<T> {
 
   @Override
   public HoodieRecord<T> newInstance() {
-    return this;
+    // An index that finds the key in several files tags each new instance with its own location
+    return new HoodieEmptyRecord<>(this);
   }
 
   @Override

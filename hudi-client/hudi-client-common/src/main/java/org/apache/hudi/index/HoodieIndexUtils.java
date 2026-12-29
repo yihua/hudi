@@ -99,6 +99,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -711,6 +712,49 @@ public class HoodieIndexUtils {
         });
     return taggedRecords.filter(record -> !isLocatedExpressionPayloadRecord(record)).union(resolvedRecords);
   }
+
+  /**
+   * Whether the write can evaluate the matched clauses of a located Spark SQL MERGE INTO record on its source record
+   * alone: the statement says its matched clauses need no field of the target record (see
+   * {@link HoodieWriteConfig#SPARK_SQL_MERGE_INTO_READS_TARGET_KEY}), and the index is a record index, which locates a
+   * key only at the file group that holds its live record.
+   */
+  public static boolean evaluatesMatchedClausesOnSource(HoodieWriteConfig config) {
+    return EXPRESSION_PAYLOAD_CLASS_NAME.equals(config.getPayloadClass())
+        && config.contains(HoodieWriteConfig.SPARK_SQL_MERGE_INTO_READS_TARGET_KEY)
+        && !config.isSparkSqlMergeIntoReadingTarget()
+        && RECORD_INDEX_TYPES.contains(config.getIndexType());
+  }
+
+  /**
+   * Replaces each located record of a Spark SQL MERGE INTO with what its matched clauses make of its source record, as
+   * {@link #mergeLocatedExpressionPayloadRecords} does with the record it matches, without reading that record. Only
+   * for a write where {@link #evaluatesMatchedClausesOnSource} holds.
+   */
+  public static <R> HoodieData<HoodieRecord<R>> evaluateLocatedExpressionPayloadRecordsOnSource(HoodieData<HoodieRecord<R>> taggedRecords,
+                                                                                               HoodieWriteConfig config) {
+    TypedProperties props = config.getProps();
+    TypedProperties matchedProps = TypedProperties.copy(props);
+    matchedProps.setProperty(HoodiePayloadProps.PAYLOAD_IS_UPDATE_RECORD_FOR_MOR, "true");
+    HoodieSchema writerSchema = HoodieSchema.parse(config.getWriteSchema());
+    DeleteContext deleteContext = DeleteContext.fromRecordSchema(props, writerSchema);
+    return taggedRecords.flatMap(record -> {
+      if (!isLocatedExpressionPayloadRecord(record)) {
+        return Collections.singletonList(record).iterator();
+      }
+      Option<IndexedRecord> updated = record.isDelete(deleteContext, props) ? Option.empty()
+          : ((HoodieRecordPayload<?>) record.getData()).getInsertValue(writerSchema.toAvroSchema(), matchedProps);
+      if (updated.isPresent() && updated.get().equals(HoodieRecord.SENTINEL)) {
+        return Collections.<HoodieRecord<R>>emptyIterator();
+      }
+      HoodieRecord<R> resolved = updated.isPresent()
+          ? (HoodieRecord<R>) new HoodieAvroIndexedRecord(record.getKey(), updated.get()) : createDeleteRecord(config, record.getKey());
+      return Collections.singletonList(tagRecord(resolved, record.getCurrentLocation())).iterator();
+    });
+  }
+
+  private static final Set<HoodieIndex.IndexType> RECORD_INDEX_TYPES = EnumSet.of(
+      HoodieIndex.IndexType.RECORD_INDEX, HoodieIndex.IndexType.GLOBAL_RECORD_LEVEL_INDEX, HoodieIndex.IndexType.RECORD_LEVEL_INDEX);
 
   private static boolean isLocatedExpressionPayloadRecord(HoodieRecord<?> record) {
     return record.isCurrentLocationKnown() && record.getData() instanceof HoodieRecordPayload

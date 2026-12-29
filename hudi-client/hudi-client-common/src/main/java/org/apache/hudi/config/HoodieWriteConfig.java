@@ -21,6 +21,8 @@ package org.apache.hudi.config;
 import org.apache.hudi.client.WriteStatus;
 import org.apache.hudi.client.bootstrap.BootstrapMode;
 import org.apache.hudi.client.transaction.ConflictResolutionStrategy;
+import org.apache.hudi.common.HoodieTableFormat;
+import org.apache.hudi.common.NativeTableFormat;
 import org.apache.hudi.common.config.ConfigClassProperty;
 import org.apache.hudi.common.config.ConfigGroups;
 import org.apache.hudi.common.config.ConfigProperty;
@@ -110,6 +112,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Properties;
+import java.util.ServiceLoader;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -1058,7 +1061,10 @@ public class HoodieWriteConfig extends HoodieConfig {
   /**
    * Config key with boolean value that indicates whether the matched clauses of a MERGE INTO Spark SQL operation
    * refer to fields of the target table, so that an upsert that appends updates to the log files of a
-   * merge-on-read table reads the records the source records match to evaluate the clauses.
+   * merge-on-read table reads the records the source records match to evaluate the clauses. For a write of updates
+   * as deletes and inserts, it is also set when an update clause leaves a field of the target table unassigned; when
+   * it is false there and the index is a record index, the write evaluates the matched clauses on the source records
+   * without reading the records they match.
    */
   public static final String SPARK_SQL_MERGE_INTO_READS_TARGET_KEY = "_hoodie.spark.sql.merge.into.reads.target";
 
@@ -3928,6 +3934,7 @@ public class HoodieWriteConfig extends HoodieConfig {
     }
 
     protected void setDefaults() {
+      setTableFormatDefaults();
       writeConfig.setDefaultValue(MARKERS_TYPE, getDefaultMarkersType(engineType));
       if (writeConfig.isLSMTreeStorageLayout()) {
         writeConfig.setDefaultValue(BULK_INSERT_SORT_MODE, BulkInsertSortMode.PARTITION_SORT.name());
@@ -3986,6 +3993,28 @@ public class HoodieWriteConfig extends HoodieConfig {
       autoAdjustConfigsForConcurrencyMode(isLockProviderPropertySet);
       // Keep the legacy boolean coherent after every explicit and derived default has been applied.
       deriveMetaFieldsPopulationOptions();
+    }
+
+    /**
+     * Takes the write configs the table's format needs, see {@link HoodieTableFormat#getWriteConfigDefaults}, for the
+     * keys the writer did not set.
+     */
+    private void setTableFormatDefaults() {
+      String tableFormat = writeConfig.getString(HoodieTableConfig.TABLE_FORMAT);
+      if (tableFormat == null || NativeTableFormat.TABLE_FORMAT.equalsIgnoreCase(tableFormat)) {
+        return;
+      }
+      // The format is not initialized: its init takes the table config, which the write config may not carry in full.
+      for (HoodieTableFormat format : ServiceLoader.load(HoodieTableFormat.class)) {
+        if (tableFormat.equalsIgnoreCase(format.getName())) {
+          format.getWriteConfigDefaults(writeConfig.getProps()).forEach((key, value) -> {
+            if (!writeConfig.contains(key)) {
+              writeConfig.setValue(key, value);
+            }
+          });
+          return;
+        }
+      }
     }
 
     private boolean isLockRequiredForSingleWriter() {

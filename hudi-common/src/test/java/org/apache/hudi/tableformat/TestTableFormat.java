@@ -22,11 +22,13 @@ import org.apache.hudi.avro.model.HoodieCleanMetadata;
 import org.apache.hudi.common.BaseFileColumnResolver;
 import org.apache.hudi.common.FormatMetaColumn;
 import org.apache.hudi.common.HoodieTableFormat;
+import org.apache.hudi.common.config.TypedProperties;
 import org.apache.hudi.common.engine.HoodieEngineContext;
 import org.apache.hudi.common.fs.FSUtils;
 import org.apache.hudi.common.model.BaseFileRowLineage;
 import org.apache.hudi.common.model.HoodieBaseFile;
 import org.apache.hudi.common.model.HoodieCommitMetadata;
+import org.apache.hudi.common.model.HoodieRecord;
 import org.apache.hudi.common.schema.HoodieSchema;
 import org.apache.hudi.common.schema.HoodieSchemaField;
 import org.apache.hudi.common.schema.HoodieSchemaType;
@@ -37,17 +39,22 @@ import org.apache.hudi.common.table.timeline.TimelineFactory;
 import org.apache.hudi.common.table.view.FileSystemViewManager;
 import org.apache.hudi.common.util.Option;
 import org.apache.hudi.exception.HoodieException;
+import org.apache.hudi.exception.HoodieWriteConflictException;
 import org.apache.hudi.metadata.NativeTableMetadataFactory;
 import org.apache.hudi.metadata.TableMetadataFactory;
+import org.apache.hudi.storage.StorageConfiguration;
 import org.apache.hudi.storage.StoragePath;
 
 import lombok.NoArgsConstructor;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Supplier;
@@ -80,10 +87,19 @@ public class TestTableFormat implements HoodieTableFormat {
   public static final String INSTANT_TIME_COLUMN = "_test_instant_time";
   public static final String FIRST_INSTANT_TIME_COLUMN = "_test_first_instant_time";
   public static final String METADATA_TABLE_ENABLED = HoodieTableConfig.TABLE_FORMAT.key() + ".test.metadata.table.enabled";
+  /**
+   * When true, the format asks for optimistic concurrency control with an in-process lock, see
+   * {@link #getWriteConfigDefaults}.
+   */
+  public static final String WRITE_CONFIG_DEFAULTS_ENABLED = HoodieTableConfig.TABLE_FORMAT.key() + ".test.write.config.defaults";
 
   private static final Map<String, List<HoodieInstant>> RECORDED_INSTANTS = new ConcurrentHashMap<>();
   private static final Map<String, Properties> INIT_PROPERTIES = new ConcurrentHashMap<>();
   private static final Map<String, TableRowLineage> ROW_LINEAGE = new ConcurrentHashMap<>();
+  private static final Set<String> CONFLICTING_NEXT_COMMIT = ConcurrentHashMap.newKeySet();
+  private static final Map<String, List<HoodieRecord>> EXTERNAL_CHANGES = new ConcurrentHashMap<>();
+  private static final Map<String, List<String>> ADOPTION_INSTANTS = new ConcurrentHashMap<>();
+  public static final String ADOPTED_RECORD_COUNT = "test-format.adopted.record.count";
 
   private boolean rowLineageEnabled;
   private boolean instantTimeColumnEnabled;
@@ -118,7 +134,33 @@ public class TestTableFormat implements HoodieTableFormat {
     }
   }
 
+  /**
+   * Makes the next commit published to the table fail as a conflict with a commit of another writer of the table
+   * format, before the commit is recorded.
+   */
+  public static void failNextCommitWithConflict(String basePath) {
+    CONFLICTING_NEXT_COMMIT.add(basePath);
+  }
+
+  /**
+   * Makes the next write to the table adopt the given records, as changes another writer made through the table
+   * format, see {@link #getExternalChanges}; each record is a split of its own. Null makes the adoption fail.
+   */
+  public static void setExternalChanges(String basePath, List<HoodieRecord> records) {
+    EXTERNAL_CHANGES.put(basePath, records == null ? Collections.emptyList() : records);
+  }
+
+  /**
+   * Returns the instants of the commits that adopted external changes into the table, oldest first.
+   */
+  public static List<String> getAdoptionInstants(String basePath) {
+    return ADOPTION_INSTANTS.getOrDefault(basePath, Collections.emptyList());
+  }
+
   public static void tearDown() {
+    EXTERNAL_CHANGES.clear();
+    ADOPTION_INSTANTS.clear();
+    CONFLICTING_NEXT_COMMIT.clear();
     RECORDED_INSTANTS.clear();
     INIT_PROPERTIES.clear();
     ROW_LINEAGE.clear();
@@ -140,6 +182,17 @@ public class TestTableFormat implements HoodieTableFormat {
   }
 
   @Override
+  public Map<String, String> getWriteConfigDefaults(TypedProperties writeProps) {
+    if (!Boolean.parseBoolean(writeProps.getProperty(WRITE_CONFIG_DEFAULTS_ENABLED, "false"))) {
+      return Collections.emptyMap();
+    }
+    Map<String, String> defaults = new HashMap<>();
+    defaults.put("hoodie.write.concurrency.mode", "OPTIMISTIC_CONCURRENCY_CONTROL");
+    defaults.put("hoodie.write.lock.provider", "org.apache.hudi.client.transaction.lock.InProcessLockProvider");
+    return defaults;
+  }
+
+  @Override
   public List<FormatMetaColumn> getFormatMetaColumns() {
     List<FormatMetaColumn> columns = new ArrayList<>();
     if (rowLineageEnabled) {
@@ -157,6 +210,14 @@ public class TestTableFormat implements HoodieTableFormat {
   public void commit(HoodieCommitMetadata commitMetadata, HoodieInstant completedInstant, 
                     HoodieEngineContext engineContext, HoodieTableMetaClient metaClient, 
                     FileSystemViewManager viewManager) {
+    if (CONFLICTING_NEXT_COMMIT.remove(metaClient.getBasePath().toString())) {
+      throw new HoodieWriteConflictException("Instant " + completedInstant.requestedTime()
+          + " conflicts with a commit of another writer of the test format");
+    }
+    if (commitMetadata.getMetadata(ADOPTED_RECORD_COUNT) != null) {
+      ADOPTION_INSTANTS.computeIfAbsent(metaClient.getBasePath().toString(), basePath -> new CopyOnWriteArrayList<>())
+          .add(completedInstant.requestedTime());
+    }
     RECORDED_INSTANTS.putIfAbsent(metaClient.getBasePath().toString(), new CopyOnWriteArrayList<>());
     RECORDED_INSTANTS.get(metaClient.getBasePath().toString()).add(completedInstant);
     if (rowLineageEnabled) {
@@ -199,6 +260,53 @@ public class TestTableFormat implements HoodieTableFormat {
   @Override
   public void restore(HoodieInstant restoreCompletedInstant, HoodieEngineContext engineContext, HoodieTableMetaClient metaClient, FileSystemViewManager viewManager) {
     RECORDED_INSTANTS.get(metaClient.getBasePath().toString()).add(restoreCompletedInstant);
+  }
+
+  @Override
+  public Option<ExternalChanges> getExternalChanges(HoodieEngineContext engineContext, HoodieTableMetaClient metaClient,
+                                                    TypedProperties writeProps) {
+    String basePath = metaClient.getBasePath().toString();
+    List<HoodieRecord> records = EXTERNAL_CHANGES.remove(basePath);
+    if (records == null) {
+      return Option.empty();
+    }
+    if (records.isEmpty()) {
+      throw new HoodieException("The external changes of table " + basePath + " cannot be adopted");
+    }
+    return Option.of(new TestExternalChanges(records));
+  }
+
+  private static class TestExternalChanges implements ExternalChanges {
+    private final List<HoodieRecord> records;
+
+    TestExternalChanges(List<HoodieRecord> records) {
+      this.records = records;
+    }
+
+    @Override
+    public List<ExternalChangeSplit> getSplits() {
+      List<ExternalChangeSplit> splits = new ArrayList<>();
+      records.forEach(record -> splits.add(new RecordSplit(record)));
+      return splits;
+    }
+
+    @Override
+    public Iterator<HoodieRecord> read(ExternalChangeSplit split, StorageConfiguration<?> storageConf) {
+      return Collections.singletonList(((RecordSplit) split).record).iterator();
+    }
+
+    @Override
+    public Map<String, String> getExtraMetadata() {
+      return Collections.singletonMap(ADOPTED_RECORD_COUNT, String.valueOf(records.size()));
+    }
+  }
+
+  private static class RecordSplit implements ExternalChangeSplit {
+    private final HoodieRecord record;
+
+    RecordSplit(HoodieRecord record) {
+      this.record = record;
+    }
   }
 
   @Override

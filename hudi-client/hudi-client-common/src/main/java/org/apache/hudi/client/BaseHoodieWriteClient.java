@@ -31,11 +31,13 @@ import org.apache.hudi.client.transaction.TransactionManager;
 import org.apache.hudi.client.transaction.TransactionUtils;
 import org.apache.hudi.client.validator.PreWriteValidatorUtils;
 import org.apache.hudi.common.HoodiePendingRollbackInfo;
+import org.apache.hudi.common.HoodieTableFormat;
 import org.apache.hudi.common.config.HoodieCommonConfig;
 import org.apache.hudi.common.data.HoodieData;
 import org.apache.hudi.common.engine.HoodieEngineContext;
 import org.apache.hudi.common.model.ActionType;
 import org.apache.hudi.common.model.HoodieCommitMetadata;
+import org.apache.hudi.common.model.HoodieEmptyRecord;
 import org.apache.hudi.common.model.HoodieFailedWritesCleaningPolicy;
 import org.apache.hudi.common.model.HoodieKey;
 import org.apache.hudi.common.model.HoodiePreWriteCleanerPolicy;
@@ -93,6 +95,7 @@ import org.apache.hudi.metadata.HoodieTableMetadataUtil;
 import org.apache.hudi.metadata.HoodieTableMetadataWriter;
 import org.apache.hudi.metadata.MetadataPartitionType;
 import org.apache.hudi.metrics.HoodieMetrics;
+import org.apache.hudi.storage.StorageConfiguration;
 import org.apache.hudi.storage.StoragePath;
 import org.apache.hudi.table.BulkInsertPartitioner;
 import org.apache.hudi.table.HoodieTable;
@@ -112,10 +115,12 @@ import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
@@ -1174,6 +1179,15 @@ public abstract class BaseHoodieWriteClient<T, I, K, O> extends BaseHoodieClient
    */
   @VisibleForTesting
   String startCommit(Option<String> providedInstantTime, String actionType, HoodieTableMetaClient metaClient) {
+    return startCommit(providedInstantTime, actionType, metaClient, true);
+  }
+
+  /**
+   * @param adoptExternalChangesFirst whether to commit the changes other writers made through the table format before
+   *                                  the instant is requested, see {@link #adoptExternalChanges()}
+   */
+  private String startCommit(Option<String> providedInstantTime, String actionType, HoodieTableMetaClient metaClient,
+                             boolean adoptExternalChangesFirst) {
     if (needsUpgradeOrBackfill(metaClient)) {
       // unclear what instant to use, since upgrade does have a given instant.
       executeUsingTxnManager(Option.empty(), () -> tryUpgrade(metaClient, Option.empty()));
@@ -1181,6 +1195,9 @@ public abstract class BaseHoodieWriteClient<T, I, K, O> extends BaseHoodieClient
     runPreWriteCleanerPolicy(metaClient);
     CleanerUtils.rollbackFailedWrites(config.getFailedWritesCleanPolicy(),
         HoodieTimeline.COMMIT_ACTION, () -> tableServiceClient.rollbackFailedWrites(metaClient));
+    if (adoptExternalChangesFirst) {
+      adoptExternalChanges(metaClient);
+    }
 
     txnManager.beginStateChange(Option.empty(), lastCompletedTxnAndMetadata.map(Pair::getLeft));
     String instantTime = null;
@@ -1219,6 +1236,106 @@ public abstract class BaseHoodieWriteClient<T, I, K, O> extends BaseHoodieClient
       txnManager.endStateChange(Option.ofNullable(instant));
     }
     return instantTime;
+  }
+
+  /**
+   * Adopts the changes other writers made to the table through its table format, see
+   * {@link HoodieTableFormat#getExternalChanges}, as a commit of this client, without starting a write. A write and the
+   * scheduling of a compaction or clustering adopt first by themselves; this lets Hudi readers see the changes without
+   * waiting for the next write.
+   *
+   * @return the instant of the commit, or empty when there was nothing to adopt
+   */
+  public Option<String> adoptExternalChanges() {
+    return adoptExternalChanges(createMetaClient(true));
+  }
+
+  private Option<String> adoptExternalChanges(HoodieTableMetaClient metaClient) {
+    if (metaClient.isMetadataTable()) {
+      return Option.empty();
+    }
+    Option<HoodieTableFormat.ExternalChanges> changes =
+        metaClient.getTableFormat().getExternalChanges(context, metaClient, config.getProps());
+    if (!changes.isPresent()) {
+      return Option.empty();
+    }
+    WriteOperationType writeOperationType = operationType;
+    try {
+      String instantTime = startCommit(Option.empty(), metaClient.getCommitActionType(), metaClient, false);
+      HoodieData<HoodieRecord<T>> records = readExternalChanges(context, changes.get(), metaClient.getStorageConf());
+      O writeStatuses = upsert(createWriteInput(records), instantTime);
+      if (!commit(instantTime, writeStatuses, Option.of(new HashMap<>(changes.get().getExtraMetadata())))) {
+        throw new HoodieCommitException("Failed to commit the changes adopted by table format "
+            + metaClient.getTableFormat().getName() + " at instant " + instantTime);
+      }
+      log.info("Adopted the external changes of table format {} at instant {}", metaClient.getTableFormat().getName(), instantTime);
+      metaClient.reloadActiveTimeline();
+      return Option.of(instantTime);
+    } finally {
+      operationType = writeOperationType;
+    }
+  }
+
+  /**
+   * Reads the splits of external changes on the engine's executors. Of the records with one key, one with data wins
+   * over a delete, and of two with data, the one read later, see {@link HoodieTableFormat.ExternalChanges#read}.
+   */
+  @SuppressWarnings({"unchecked", "rawtypes"})
+  private static <T> HoodieData<HoodieRecord<T>> readExternalChanges(
+      HoodieEngineContext context, HoodieTableFormat.ExternalChanges changes, StorageConfiguration<?> storageConf) {
+    List<HoodieTableFormat.ExternalChangeSplit> splits = changes.getSplits();
+    List<Pair<Integer, HoodieTableFormat.ExternalChangeSplit>> indexedSplits = new ArrayList<>(splits.size());
+    for (int i = 0; i < splits.size(); i++) {
+      indexedSplits.add(Pair.of(i, splits.get(i)));
+    }
+    int parallelism = Math.max(1, splits.size());
+    return context.parallelize(indexedSplits, parallelism)
+        .flatMap(indexedSplit -> readInOrder(indexedSplit.getLeft(),
+            (Iterator<HoodieRecord<T>>) (Iterator) changes.read(indexedSplit.getRight(), storageConf)))
+        .mapToPair(ordered -> Pair.of(ordered.getRight().getKey(), ordered))
+        .reduceByKey(BaseHoodieWriteClient::laterExternalChange, parallelism)
+        .values()
+        .map(Pair::getRight);
+  }
+
+  /**
+   * Pairs each record of a split with its order among all the records of the external changes: the split's index,
+   * then the record's position in it.
+   */
+  private static <T> Iterator<Pair<Pair<Integer, Long>, HoodieRecord<T>>> readInOrder(int splitIndex,
+                                                                                      Iterator<HoodieRecord<T>> records) {
+    return new Iterator<Pair<Pair<Integer, Long>, HoodieRecord<T>>>() {
+      private long position = 0;
+
+      @Override
+      public boolean hasNext() {
+        return records.hasNext();
+      }
+
+      @Override
+      public Pair<Pair<Integer, Long>, HoodieRecord<T>> next() {
+        return Pair.of(Pair.of(splitIndex, position++), records.next());
+      }
+    };
+  }
+
+  private static <T> Pair<Pair<Integer, Long>, HoodieRecord<T>> laterExternalChange(
+      Pair<Pair<Integer, Long>, HoodieRecord<T>> left, Pair<Pair<Integer, Long>, HoodieRecord<T>> right) {
+    boolean leftDeletes = left.getRight() instanceof HoodieEmptyRecord;
+    boolean rightDeletes = right.getRight() instanceof HoodieEmptyRecord;
+    if (leftDeletes != rightDeletes) {
+      return leftDeletes ? right : left;
+    }
+    int bySplit = Integer.compare(left.getLeft().getLeft(), right.getLeft().getLeft());
+    int byPosition = Long.compare(left.getLeft().getRight(), right.getLeft().getRight());
+    return bySplit > 0 || (bySplit == 0 && byPosition > 0) ? left : right;
+  }
+
+  /**
+   * Returns the write input of the given records, for the commit that adopts external changes.
+   */
+  protected I createWriteInput(HoodieData<HoodieRecord<T>> records) {
+    throw new HoodieNotSupportedException(getClass().getSimpleName() + " does not write changes adopted by a table format");
   }
 
   /**
@@ -1485,6 +1602,11 @@ public abstract class BaseHoodieWriteClient<T, I, K, O> extends BaseHoodieClient
    */
   @VisibleForTesting
   Option<String> scheduleTableService(Option<String> instantTime, Option<Map<String, String>> extraMetadata, TableServiceType tableServiceType) {
+    if (tableServiceType == TableServiceType.COMPACT || tableServiceType == TableServiceType.LOG_COMPACT
+        || tableServiceType == TableServiceType.CLUSTER) {
+      // A plan built before the changes of other writers are adopted would rewrite file groups without them.
+      adoptExternalChanges(createMetaClient(true));
+    }
     return tableServiceClient.scheduleTableServiceInternal(instantTime, extraMetadata, tableServiceType);
   }
 

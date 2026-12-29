@@ -213,6 +213,11 @@ public class SparkRDDWriteClient<T> extends
   }
 
   @Override
+  protected JavaRDD<HoodieRecord<T>> createWriteInput(HoodieData<HoodieRecord<T>> records) {
+    return HoodieJavaRDD.getJavaRDD(records);
+  }
+
+  @Override
   public JavaRDD<WriteStatus> upsert(JavaRDD<HoodieRecord<T>> records, String instantTime) {
     HoodieTable<T, HoodieData<HoodieRecord<T>>, HoodieData<HoodieKey>, HoodieData<WriteStatus>> table =
         initTable(WriteOperationType.UPSERT, Option.ofNullable(instantTime));

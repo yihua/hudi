@@ -19,17 +19,23 @@
 package org.apache.hudi.common;
 
 import org.apache.hudi.avro.model.HoodieCleanMetadata;
+import org.apache.hudi.common.config.TypedProperties;
 import org.apache.hudi.common.engine.HoodieEngineContext;
 import org.apache.hudi.common.model.HoodieCommitMetadata;
+import org.apache.hudi.common.model.HoodieRecord;
 import org.apache.hudi.common.table.HoodieTableMetaClient;
 import org.apache.hudi.common.table.timeline.HoodieInstant;
 import org.apache.hudi.common.table.timeline.TimelineFactory;
 import org.apache.hudi.common.table.view.FileSystemViewManager;
+import org.apache.hudi.common.util.Option;
 import org.apache.hudi.metadata.TableMetadataFactory;
+import org.apache.hudi.storage.StorageConfiguration;
 
 import java.io.Serializable;
 import java.util.Collections;
+import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.Properties;
 import java.util.function.Supplier;
 
@@ -58,6 +64,8 @@ public interface HoodieTableFormat extends Serializable {
    * @param engineContext engine context used for execution - local,spark or flink etc.
    * @param metaClient metaClient from HoodieTable.
    * @param viewManager viewManager from HoodieTable.
+   * @throws org.apache.hudi.exception.HoodieWriteConflictException when another writer of the table format committed
+   *     a change the commit conflicts with. The instant then stays pending and is rolled back as a failed write.
    */
 
   default void commit(
@@ -168,6 +176,66 @@ public interface HoodieTableFormat extends Serializable {
    */
   default List<FormatMetaColumn> getFormatMetaColumns() {
     return Collections.emptyList();
+  }
+
+  /**
+   * Returns the write configs the table format needs, which a write config takes for each key its writer does not set,
+   * before it derives its other defaults from them. A table format whose tables other writers share uses it so that a
+   * writer needs no concurrency setting of its own. None by default.
+   *
+   * @param writeProps properties the writer set, including the table's base path.
+   */
+  default Map<String, String> getWriteConfigDefaults(TypedProperties writeProps) {
+    return Collections.emptyMap();
+  }
+
+  /**
+   * Returns the changes that writers of the table format made to the table outside Hudi and Hudi has not adopted yet,
+   * or empty when there are none, the default. A write client calls it before it requests the instant of a write and
+   * before it schedules a compaction or clustering, and adopts the changes as a commit of its own first.
+   *
+   * @param engineContext engine context of the write client.
+   * @param metaClient    metaClient of the table.
+   * @param writeProps    properties of the write config.
+   */
+  default Option<ExternalChanges> getExternalChanges(
+      HoodieEngineContext engineContext,
+      HoodieTableMetaClient metaClient,
+      TypedProperties writeProps) {
+    return Option.empty();
+  }
+
+  /**
+   * Changes that writers of a table format made to the table outside Hudi, see {@link #getExternalChanges}. The write
+   * client reads every split on the engine's executors and upserts the records as one commit, with
+   * {@link #getExtraMetadata()} in its extra metadata.
+   */
+  interface ExternalChanges extends Serializable {
+
+    /**
+     * Returns the units the changes are read in, in the order the changes were made.
+     */
+    List<ExternalChangeSplit> getSplits();
+
+    /**
+     * Reads one split, on an executor: the records the changes upsert, in the order they were written, and a record
+     * without data, such as a {@code HoodieEmptyRecord}, for each key they delete. Of the records of all splits with one
+     * key, a record with data wins over a delete, as when another writer updates a row by deleting it and adding its new
+     * version, and of the records with data, the one read last, from the latest split, wins.
+     */
+    Iterator<HoodieRecord> read(ExternalChangeSplit split, StorageConfiguration<?> storageConf);
+
+    /**
+     * Returns the extra metadata of the commit that adopts the changes, which the table format's {@link #commit} reads
+     * back.
+     */
+    Map<String, String> getExtraMetadata();
+  }
+
+  /**
+   * A unit of the external changes of a table, see {@link ExternalChanges#getSplits()}.
+   */
+  interface ExternalChangeSplit extends Serializable {
   }
 
   /**
